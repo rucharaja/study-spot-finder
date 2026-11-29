@@ -372,6 +372,8 @@
     color: #ffffff; font-weight: 700; }
   .skip-link:focus { top: 12px; outline: 2px solid var(--illini-orange); }
   #spot-list:focus { outline: none; }
+  .settings-jump { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .85rem; font-weight: 600; }
+  .settings-jump a { color: var(--accent); }
   .leave-by { margin: 4px 0 6px; color: var(--accent); font-size: .85rem; font-weight: 600; }
   .tips-school { margin: 8px 0; font-size: .9rem; }
   .tips-school button.clear-reports { display: inline; min-height: 0; margin: 0; padding: 0; font-size: inherit; }
@@ -631,6 +633,7 @@
   <div class="map-panel" id="map-panel" hidden>
     <button class="find-closest" id="find-closest">Find closest to me</button>
     <button class="offer" id="center-on-me" hidden>Center the map on me</button>
+    <label class="food-from-label">Or I'm at <select id="im-at" class="food-from" aria-label="Use a spot as where I am"></select></label>
     <div class="closest-result" id="closest-result" role="status"></div>
     <div class="spot-map" id="spot-map"></div>
     <p class="map-key" id="map-key"></p>
@@ -703,7 +706,10 @@
 <details class="settings" id="settings">
   <summary>Settings and backup</summary>
   <div class="settings-body">
-    <div class="setting">
+    <nav class="settings-jump" aria-label="Settings sections">
+      <a href="#settings-display">Display</a><a href="#settings-study">Study time</a><a href="#settings-exams">Exams</a><a href="#settings-backup">Backup</a>
+    </nav>
+    <div class="setting" id="settings-display">
       <span class="offer-filter-label" id="theme-label">Theme</span>
       <div class="offer-choices" role="group" aria-labelledby="theme-label">
         <button class="offer" data-theme-choice="system">System</button>
@@ -714,6 +720,7 @@
     </div>
     <label class="switch-row"><input type="checkbox" id="large-text"> Larger text</label>
     <label class="switch-row"><input type="checkbox" id="high-contrast"> High contrast (darker text and borders)</label>
+    <label class="switch-row"><input type="checkbox" id="keep-awake"> Keep the screen on during a study timer</label>
     <label class="switch-row"><input type="checkbox" id="clock-24"> 24-hour clock (20:00 instead of 8pm)</label>
     <label class="switch-row"><input type="checkbox" id="use-kilometers"> Metric units (kilometers and °C)</label>
     <label class="switch-row"><input type="checkbox" id="show-weather"> Show the weather (asks Open-Meteo, sending only the school's location)</label>
@@ -725,19 +732,20 @@
         <button class="offer" data-maps-choice="apple">Apple Maps</button>
       </div>
     </div>
-    <div class="setting">
+    <div class="setting" id="settings-backup">
       <span class="offer-filter-label">Back up favorites, notes, history, and study time</span>
       <p class="map-note">Copy the code here, then paste it on your other device, or in the home screen app, and tap Restore.</p>
       <button class="offer" id="copy-backup">Copy backup code</button>
       <button class="offer" id="save-backup-file">Save backup as a file</button>
       <button class="offer" id="download-reports">Download my reports (spreadsheet)</button>
       <button class="offer" id="download-notes">Download my notes</button>
+      <button class="offer" id="download-sessions">Download my study sessions (spreadsheet)</button>
       <textarea id="backup-code" rows="3" aria-label="Backup code to restore" placeholder="Paste a backup code here"></textarea>
       <button class="offer" id="restore-backup">Restore from code</button>
       <button class="offer" id="restore-file-button">Restore from a file</button>
       <input type="file" id="restore-file" accept=".txt,text/plain" class="visually-hidden" tabindex="-1" aria-hidden="true">
     </div>
-    <div class="setting">
+    <div class="setting" id="settings-study">
       <span class="offer-filter-label">Study time</span>
       <p class="study-summary" id="study-summary"></p>
       <p class="study-summary report-count" id="report-count" hidden></p>
@@ -759,7 +767,7 @@
       <label class="switch-row"><input type="checkbox" id="session-alerts"> Notify me when a timer ends or a spot I asked about opens</label>
       <p class="map-note" id="session-alerts-note">Works while the app is open in a tab. On iPhone, add the app to your home screen first.</p>
     </div>
-    <div class="setting">
+    <div class="setting" id="settings-exams">
       <span class="offer-filter-label">My exams</span>
       <p class="map-note">Add an exam to count down to it at the top of the page. Saved only on this device.</p>
       <div class="exam-form">
@@ -3402,6 +3410,8 @@
   const NOTE_LIMIT = 500;
   const STUDY_LOG_LIMIT = 500;
   const REPORTED_EMPTY_FILTER = "reported-empty";
+  // Spots where a report in the last hour said outlets were free.
+  const OUTLETS_FREE_FILTER = "outlets-free";
   const EVENING_START_HOUR = 20;
   const SESSION_MIN_MINUTES = 5;
   const SESSION_MAX_MINUTES = 240;
@@ -3639,14 +3649,16 @@
 
   // Favorites come out separately, open or closed, so each spot appears once.
   function spotsToShow(spots, now, reports, query, categoryId = "all", favoriteIds = [], offerIds = [], notes = {}) {
-    const spotOffers = offerIds.filter((offerId) => ![LATE_FOOD_FILTER, OPEN_LATE_FILTER, REPORTED_EMPTY_FILTER].includes(offerId));
+    const spotOffers = offerIds.filter((offerId) => ![LATE_FOOD_FILTER, OPEN_LATE_FILTER, REPORTED_EMPTY_FILTER, OUTLETS_FREE_FILTER].includes(offerId));
+    const needsOutletsFree = offerIds.includes(OUTLETS_FREE_FILTER);
     const needsLateFood = offerIds.includes(LATE_FOOD_FILTER);
     const needsOpenLate = offerIds.includes(OPEN_LATE_FILTER);
     const needsReportedEmpty = offerIds.includes(REPORTED_EMPTY_FILTER);
     const matching = sortBestFirst(spots, now, reports).filter((spot) =>
       matchesSearch(spot, query, notes[spot.id]) && (categoryId === "all" || spot.type === categoryId) && hasAllOffers(spot, spotOffers)
       && (!needsLateFood || nearestFood(spot, foodPlaces, now, true) !== null)
-      && (!needsOpenLate || isOpenLateTonight(spot, now)) && (!needsReportedEmpty || isEmptyNow(spot, now, reports)));
+      && (!needsOpenLate || isOpenLateTonight(spot, now)) && (!needsReportedEmpty || isEmptyNow(spot, now, reports))
+      && (!needsOutletsFree || recentReportTags(spot, now, reports).includes("outlets")));
     const isClosed = (spot) => openStatus(spot, now).isOpen === false;
     const isFavorite = (spot) => favoriteIds.includes(spot.id);
     const others = matching.filter((spot) => !isFavorite(spot));
@@ -3830,9 +3842,10 @@
     return "meals";
   }
 
-  function matchesFoodSearch(place, query) {
+  // note is your own note on the place, so "mobile order" finds the place you wrote it for.
+  function matchesFoodSearch(place, query, note = "") {
     const cleanQuery = query.trim().toLowerCase();
-    return !cleanQuery || `${place.name} ${place.kind}`.toLowerCase().includes(cleanQuery);
+    return !cleanQuery || `${place.name} ${place.kind} ${note}`.toLowerCase().includes(cleanQuery);
   }
 
   // A food place's hours for the next seven days, starting today.
@@ -3939,13 +3952,16 @@
 
   // The spot to suggest when you can't decide, or null when nothing suitable is open. Only spots open for at
   // least another hour count. Emptiest report first, then favorites, then nearest (when known), then open longest.
-  function pickSpotForMe(spots, now, reports, favoriteIds = [], here = null) {
+  // raining puts the nearest spot first (after emptiness), since a short walk matters more in the rain.
+  function pickSpotForMe(spots, now, reports, favoriteIds = [], here = null, raining = false) {
     const scored = spots
       .filter((spot) => minutesUntilClose(spot, now) >= CLOSING_SOON_MINUTES)
       .map((spot) => ({
         spot,
-        ranks: [busynessRank[recentLevel(spot, now, reports)], favoriteIds.includes(spot.id) ? 0 : 1,
-          here ? distanceMiles(here, spot.location) : 0, -minutesUntilClose(spot, now)],
+        ranks: raining && here
+          ? [busynessRank[recentLevel(spot, now, reports)], distanceMiles(here, spot.location), favoriteIds.includes(spot.id) ? 0 : 1, -minutesUntilClose(spot, now)]
+          : [busynessRank[recentLevel(spot, now, reports)], favoriteIds.includes(spot.id) ? 0 : 1,
+            here ? distanceMiles(here, spot.location) : 0, -minutesUntilClose(spot, now)],
       }));
     if (scored.length === 0) return null;
     scored.sort((a, b) => {
@@ -3959,6 +3975,7 @@
       openStatus(spot, now).text.toLowerCase(),
       favoriteIds.includes(spot.id) ? "one of your favorites" : null,
       here ? describeDistance(distanceMiles(here, spot.location)) : null,
+      raining && here ? "close by, since it's wet out" : null,
     ].filter(Boolean);
     return { spot, reason: reasons.join(" · ") };
   }
@@ -4469,6 +4486,37 @@
     uw: "https://hfs.uw.edu/eat/locations-and-hours/", msu: "https://eatatstate.msu.edu/",
   };
 
+  // True for weather codes that mean rain, snow, or storms, when a short walk matters.
+  function isWetWeather(code) {
+    return ["rain", "snow", "storm"].includes(weatherIconKind(code));
+  }
+
+  // Study sessions as a spreadsheet (CSV): date, start, end, spot, minutes, and what you worked on.
+  function studyLogCsv(log, spots) {
+    const cell = (value) => (/[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
+    const pad = (number) => String(number).padStart(2, "0");
+    const clock = (date) => `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const rows = [...log].sort((a, b) => a.endTime - b.endTime).map((entry) => {
+      const end = new Date(entry.endTime);
+      const start = new Date(entry.endTime - entry.minutes * 60000);
+      return [dateKeyFor(end), clock(start), clock(end), spots.find((spot) => spot.id === entry.spotId)?.name ?? entry.spotId,
+        String(entry.minutes), entry.task ?? ""].map(cell).join(",");
+    });
+    return ["Date,Start,End,Spot,Minutes,Working on", ...rows].join("\r\n") + "\r\n";
+  }
+
+  // "Yesterday: 1 h 20 min of study at Grainger." for the first visit of a day, or "" when there was none.
+  function dailyRecap(log, spots, now) {
+    const yesterdayKey = dateKeyFor(daysLater(now, -1));
+    const entries = log.filter((entry) => dateKeyFor(new Date(entry.endTime)) === yesterdayKey);
+    if (!entries.length) return "";
+    const minutes = entries.reduce((total, entry) => total + entry.minutes, 0);
+    const bySpot = {};
+    for (const entry of entries) bySpot[entry.spotId] = (bySpot[entry.spotId] ?? 0) + entry.minutes;
+    const [topId] = Object.entries(bySpot).sort((a, b) => b[1] - a[1])[0];
+    return `Yesterday: ${formatDuration(minutes)} of study, mostly at ${spots.find((spot) => spot.id === topId)?.name ?? "a spot"}. Nice work.`;
+  }
+
   // The day and part of the day a report falls in. Late night counts toward the evening it started.
   function timeBlock(time) {
     const date = new Date(time);
@@ -4974,7 +5022,8 @@
       return;
     }
     const now = campusNow();
-    const pick = pickSpotForMe(spotsMatchingNow(now), now, reports, favoriteIds, lastKnownLocation);
+    const wet = showWeather && isWetWeather(weatherCache[selectedCampus]?.code);
+    const pick = pickSpotForMe(spotsMatchingNow(now), now, reports, favoriteIds, lastKnownLocation, wet);
     if (!pick) {
       const filtered = searchText.trim() || selectedOfferIds.length || selectedCategoryId !== "all";
       showToast(filtered ? "No matching spot is open for another hour. Try clearing the search or filters." : "No spot is open for another hour. Try the time picker in Filters to plan ahead.");
@@ -5055,7 +5104,7 @@
 
   // Each filter button says how many spots it would leave, so a filter that matches nothing is clear before tapping it.
   function renderOfferButtons() {
-    const labels = { ...offerLabels, [LATE_FOOD_FILTER]: "Late food nearby", [OPEN_LATE_FILTER]: `Open past ${formatTime(23 * 60)}`, [REPORTED_EMPTY_FILTER]: "Reported empty" };
+    const labels = { ...offerLabels, [LATE_FOOD_FILTER]: "Late food nearby", [OPEN_LATE_FILTER]: `Open past ${formatTime(23 * 60)}`, [REPORTED_EMPTY_FILTER]: "Reported empty", [OUTLETS_FREE_FILTER]: "Outlets free now" };
     const counts = filterCounts(withoutHidden(currentSpots(), hiddenSpotIds, showHiddenSpots), displayTime(), visibleReports(),
       searchText, selectedCategoryId, selectedOfferIds, Object.keys(labels));
     document.getElementById("offer-choices").innerHTML = Object.entries(labels).map(([offerId, label]) =>
@@ -5426,6 +5475,7 @@
     renderExams();
     document.getElementById("reset-filters").hidden = !filtersAreSet();
     document.getElementById("center-on-me").hidden = !lastKnownLocation;
+    renderImAt();
     renderReportCount();
     renderHerePrompt();
     renderReminderList();
@@ -5746,9 +5796,15 @@
     const others = recentCampuses.filter((campus) => campus !== selectedCampus).slice(0, 3);
     box.hidden = others.length === 0;
     box.innerHTML = others.length ? `<span>Recent:</span>${others.map((campus) =>
-      `<button class="offer" data-recent-campus="${campus}">${campuses[campus]}</button>`).join("")}` : "";
+      `<button class="offer" data-recent-campus="${campus}">${campuses[campus]}</button>`).join("")}<button class="clear-reports" data-clear-recent-schools aria-label="Clear recent schools">Clear</button>` : "";
   }
   document.getElementById("recent-schools").addEventListener("click", (event) => {
+    if (event.target.closest("[data-clear-recent-schools]")) {
+      recentCampuses = [selectedCampus];
+      saveList("recentSchools", recentCampuses);
+      renderRecentSchools();
+      return;
+    }
     const button = event.target.closest("[data-recent-campus]");
     if (!button) return;
     selectedCampus = button.dataset.recentCampus;
@@ -5875,7 +5931,7 @@
     const now = displayTime();
     const hiddenHere = foodOnCampus(foodPlaces, selectedCampus).filter((place) => hiddenFoodKeys.includes(foodKeyFor(place))).length;
     const campusFood = foodOnCampus(foodPlaces, selectedCampus)
-      .filter((place) => matchesFoodSearch(place, foodSearchText) && (selectedFoodType === "all" || foodType(place) === selectedFoodType)
+      .filter((place) => matchesFoodSearch(place, foodSearchText, foodNotes[foodKeyFor(place)]) && (selectedFoodType === "all" || foodType(place) === selectedFoodType)
         && (!foodStarredOnly || foodFavoriteKeys.includes(foodKeyFor(place))) && (showHiddenFood || !hiddenFoodKeys.includes(foodKeyFor(place))));
     const latest = latestFoodTonight(foodOnCampus(foodPlaces, selectedCampus), now);
     const latestLine = document.getElementById("food-latest");
@@ -5967,6 +6023,22 @@
   document.getElementById("map-key").innerHTML = ["empty", "some", "packed"].map((level) =>
     `<span class="key-item"><span class="map-pin library ring-${level}" aria-hidden="true"></span>${busynessLabels[level]}</span>`).join("")
     + `<span class="key-item"><span class="map-pin food" aria-hidden="true"></span>Food</span><span class="key-item">Ring = last hour's report</span>`;
+
+  // "I'm at" sets the location to a spot's, for distances and Leave by without sharing a real location.
+  function renderImAt() {
+    const select = document.getElementById("im-at");
+    const atSpot = currentSpots().find((spot) => lastKnownLocation && spot.location === lastKnownLocation);
+    select.innerHTML = `<option value="">${lastKnownLocation && !atSpot ? "my shared location" : "choose a spot"}</option>${currentSpots().map((spot) =>
+      `<option value="${spot.id}"${spot === atSpot ? " selected" : ""}>${escapeHtml(spot.name)}</option>`).join("")}`;
+  }
+  document.getElementById("im-at").addEventListener("change", (event) => {
+    const spot = allSpots.find((place) => place.id === event.target.value);
+    if (!spot) return;
+    lastKnownLocation = spot.location;
+    render();
+    if (!document.getElementById("food-panel").hidden) renderFood();
+    showToast(`Using ${spot.name} as where you are, for distances and Leave by.`);
+  });
 
   document.getElementById("center-on-me").addEventListener("click", () => {
     if (!spotMap || !lastKnownLocation) return;
@@ -6246,6 +6318,8 @@
     return selectedOfferIds.length > 0 || selectedCategoryId !== "all" || sortMode !== "best" || viewTime !== null || searchText.trim() !== "";
   }
   document.getElementById("reset-filters").addEventListener("click", () => {
+    const before = { offers: selectedOfferIds, category: selectedCategoryId, search: searchText, sort: sortMode, time: viewTime,
+      timeText: document.getElementById("view-time").value };
     selectedOfferIds = [];
     selectedCategoryId = "all";
     searchText = "";
@@ -6258,7 +6332,20 @@
     renderCategoryButtons();
     setSortMode("best");
     applyViewTime();
-    showToast("Filters reset. Showing every spot, best first.");
+    showToast("Filters reset. Showing every spot, best first.", () => {
+      selectedOfferIds = before.offers;
+      selectedCategoryId = before.category;
+      searchText = before.search;
+      document.getElementById("spot-search").value = before.search;
+      document.getElementById("search-clear").hidden = !before.search;
+      viewTime = before.time;
+      document.getElementById("view-time").value = before.timeText;
+      renderOfferButtons();
+      renderCategoryButtons();
+      setSortMode(before.sort);
+      applyViewTime();
+      showToast("Filters are back");
+    });
   });
 
   // Nearest first asks for the location the first time.
@@ -6476,6 +6563,19 @@
   });
 
   // Backup and restore.
+  document.getElementById("download-sessions").addEventListener("click", () => {
+    if (!studyLog.length) {
+      showToast("No study sessions yet. Start a timer from any open spot.");
+      return;
+    }
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([studyLogCsv(studyLog, allSpots)], { type: "text/csv" }));
+    link.download = `study-sessions-${dateKeyFor(new Date())}.csv`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    showToast(`Saved ${studyLog.length} ${studyLog.length === 1 ? "session" : "sessions"} as a spreadsheet file.`);
+  });
+
   document.getElementById("download-notes").addEventListener("click", () => {
     const text = notesText(spotNotes, foodNotes, allSpots);
     if (!text) {
@@ -6864,6 +6964,7 @@
     document.getElementById("session-extend").hidden = Boolean(sessionPrompt) || !studySession;
     banner.classList.toggle("checking-in", Boolean(sessionPrompt));
     banner.classList.toggle("on-break", Boolean(studySession?.isBreak));
+    if (!wakeLockRefused && Boolean(wakeLock) !== Boolean(keepAwake && studySession && studySession.pausedLeft === undefined)) updateWakeLock();
     banner.classList.toggle("paused", studySession?.pausedLeft !== undefined && !sessionPrompt);
     if (!studySession) document.title = APP_TITLE;
     if (banner.hidden) return;
@@ -6960,6 +7061,32 @@
     if (wasBreak) showToast("Break ended");
     else showToast(studied >= 1 ? `Session stopped. Logged ${formatDuration(studied)} of study.` : "Session stopped");
   });
+
+  // Keeps the screen on while a timer counts down, when the setting is on and the browser supports it.
+  let keepAwake = (() => { try { return localStorage.getItem("keepAwake") === "on"; } catch { return false; } })();
+  let wakeLock = null;
+  let wakeLockRefused = false;
+  async function updateWakeLock() {
+    const wanted = keepAwake && studySession && studySession.pausedLeft === undefined && document.visibilityState === "visible";
+    if (wanted && !wakeLock && navigator.wakeLock && !wakeLockRefused) {
+      try {
+        wakeLock = await navigator.wakeLock.request("screen");
+        wakeLock.addEventListener("release", () => { wakeLock = null; });
+      } catch { wakeLock = null; wakeLockRefused = true; /* battery saver or no permission: the timer still works, so stop asking */ }
+    } else if (!wanted && wakeLock) {
+      wakeLock.release().catch(() => {});
+      wakeLock = null;
+    }
+  }
+  document.getElementById("keep-awake").checked = keepAwake;
+  document.getElementById("keep-awake").addEventListener("change", (event) => {
+    keepAwake = event.target.checked;
+    wakeLockRefused = false;
+    try { localStorage.setItem("keepAwake", keepAwake ? "on" : "off"); } catch { /* storage unavailable */ }
+    if (keepAwake && !navigator.wakeLock) showToast("This browser can't keep the screen on, but the timer still works.");
+    updateWakeLock();
+  });
+  document.addEventListener("visibilitychange", updateWakeLock);
 
   // A moment as a time on this device's clock, like "4:15pm", for when a timer ends.
   function clockTime(ms) {
@@ -7129,7 +7256,7 @@
 
   // Reset everything this browser has saved, with a chance to undo.
   document.getElementById("reset-data").addEventListener("click", () => {
-    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "studySession", "openOnly",
+    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "lastRecapDay", "studySession", "openOnly",
       "hiddenSpots", "foodFavorites", "studyLog", "dismissedHoursNotice", "mapsApp", "studyGoal", "sessionAlerts", "seenTips", "openReminders", "soundChoice", "soundVolume", "soundWithTimer"];
     let saved = {};
     try { saved = Object.fromEntries(keys.map((key) => [key, localStorage.getItem(key)])); keys.forEach((key) => localStorage.removeItem(key)); } catch { /* nothing saved */ }
@@ -7258,7 +7385,7 @@
     const show = document.activeElement === searchBox && !searchBox.value.trim() && recentSearches.length > 0;
     box.hidden = !show;
     box.innerHTML = show ? `<span>Recent:</span>${recentSearches.map((term) =>
-      `<button class="offer" data-recent-search="${escapeHtml(term)}">${escapeHtml(term)}</button>`).join("")}` : "";
+      `<button class="offer" data-recent-search="${escapeHtml(term)}">${escapeHtml(term)}</button>`).join("")}<button class="clear-reports" data-clear-recent-searches aria-label="Clear recent searches">Clear</button>` : "";
   }
   document.getElementById("spot-search").addEventListener("change", (event) => {
     recentSearches = addRecentSearch(recentSearches, event.target.value);
@@ -7269,6 +7396,12 @@
   // Pressing a button would take focus from the box and hide the row before the tap lands, so keep the focus.
   document.getElementById("recent-searches").addEventListener("pointerdown", (event) => event.preventDefault());
   document.getElementById("recent-searches").addEventListener("click", (event) => {
+    if (event.target.closest("[data-clear-recent-searches]")) {
+      recentSearches = [];
+      saveList("recentSearches", recentSearches);
+      renderRecentSearches();
+      return;
+    }
     const button = event.target.closest("[data-recent-search]");
     if (!button) return;
     const searchBox = document.getElementById("spot-search");
@@ -7311,6 +7444,13 @@
   }
   updateSessionBanner();
   setInterval(updateSessionBanner, 1000);
+  // Once a day, a short recap of yesterday's study, if there was any.
+  try {
+    const today = dateKeyFor(new Date());
+    const recap = dailyRecap(studyLog, allSpots, new Date());
+    if (recap && localStorage.getItem("lastRecapDay") !== today) setTimeout(() => showToast(recap), 1200);
+    localStorage.setItem("lastRecapDay", today);
+  } catch { /* storage unavailable: skip the recap */ }
   checkReminders();
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) checkReminders();
