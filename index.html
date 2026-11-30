@@ -397,6 +397,7 @@
   .exam-note { margin: 0; color: var(--accent); font-size: .85rem; font-weight: 700; }
   .exam-note.exam-soon { padding: 6px 10px; border-radius: 10px; border-left: 4px solid var(--illini-orange); background: var(--illini-navy); color: #ffffff; }
   .rating-inline { color: var(--illini-orange); letter-spacing: 1px; }
+  .weather-age { color: var(--muted); font-size: .8rem; }
   .popup-note { display: inline-block; max-width: 220px; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
   .note-count.near-limit { color: var(--some); font-weight: 700; }
   .rating-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0; margin: 8px 0 4px; }
@@ -688,6 +689,7 @@
     <div class="offer-choices" role="group" aria-label="What the map shows">
       <button class="offer" id="map-hide-closed" aria-pressed="false">Hide closed spots</button>
       <button class="offer" id="map-food-pins" aria-pressed="true">Food pins</button>
+      <button class="offer" id="map-fit-all">Show all spots</button>
     </div>
     <p class="map-note">Your location stays on this device and isn't saved. Distances are straight lines, not walking routes.</p>
   </div>
@@ -707,6 +709,7 @@
     <button class="find-closest" id="sort-food-by-distance">Sort by distance from me</button>
     <div class="food-sort-row">
       <button class="offer" id="food-open-latest" aria-pressed="false">Open latest first</button>
+      <button class="offer" id="food-top-rated" aria-pressed="false">Top rated first</button>
       <button class="offer" id="food-starred-only" aria-pressed="false">Starred only</button>
       <button class="offer" id="food-notes-only" aria-pressed="false">My notes</button>
       <label class="food-from-label">Distance from <select id="food-from" class="food-from"></select></label>
@@ -716,6 +719,7 @@
     <p class="food-latest" id="food-latest" hidden></p>
     <p class="food-latest food-soon" id="food-soon" hidden></p>
     <p class="food-latest food-closing" id="food-closing" hidden></p>
+    <p class="food-latest food-top" id="food-top" hidden></p>
     <div id="food-list" role="status"></div>
     <p class="map-note" id="food-source"></p>
     <p class="map-note"><a id="dining-link" href="#" target="_blank" rel="noopener">Menus and official dining hours</a></p>
@@ -759,7 +763,7 @@
   <summary>Settings and backup</summary>
   <div class="settings-body">
     <nav class="settings-jump" aria-label="Settings sections">
-      <a href="#settings-display">Display</a><a href="#settings-study">Study time</a><a href="#settings-exams">Exams</a><a href="#settings-backup">Backup</a>
+      <a href="#settings-display">Display</a><a href="#settings-study">Study time</a><a href="#notes-setting" id="jump-notes" hidden>Notes</a><a href="#ratings-setting" id="jump-ratings" hidden>Ratings</a><a href="#settings-exams" id="jump-exams">Exams</a><a href="#settings-backup">Backup</a>
     </nav>
     <div class="setting" id="settings-display">
       <span class="offer-filter-label" id="theme-label">Theme</span>
@@ -853,6 +857,8 @@
     <div class="setting" id="ratings-setting" hidden>
       <span class="offer-filter-label">My ratings</span>
       <ul class="recent-sessions" id="ratings-list"></ul>
+      <p class="map-note" id="food-ratings-count" hidden></p>
+      <button class="clear-reports" id="clear-ratings">Clear all my ratings</button>
     </div>
     <div class="setting" id="settings-exams">
       <span class="offer-filter-label">My exams</span>
@@ -5266,6 +5272,33 @@
     return [...spots.filter((spot) => favoriteIds.includes(spot.id)), ...spots.filter((spot) => !favoriteIds.includes(spot.id))];
   }
 
+  // Your star ratings of food places: { foodKey: 1 to 5 }, only for places that exist.
+  function cleanFoodRatings(saved, places) {
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+    const keys = new Set(places.map(foodKeyFor));
+    return Object.fromEntries(Object.entries(saved).filter(([key, stars]) => keys.has(key) && Number.isInteger(stars) && stars >= 1 && stars <= 5));
+  }
+  // Food list entries with your highest-rated places first; ties keep their order.
+  function sortFoodByRating(entries, ratings) {
+    return [...entries].sort((a, b) => (ratings[foodKeyFor(b.place)] ?? 0) - (ratings[foodKeyFor(a.place)] ?? 0));
+  }
+  // Your best-rated food place (4 or 5 stars) that's open now, as { place, stars }, or null.
+  function topRatedOpenFood(places, now, ratings) {
+    let best = null;
+    for (const place of places) {
+      const stars = ratings[foodKeyFor(place)] ?? 0;
+      if (stars >= 4 && foodStatus(place, now).isOpen === true && (!best || stars > best.stars)) best = { place, stars };
+    }
+    return best;
+  }
+  // "(weather from 2 h ago)" when the saved weather is over 30 minutes old, as when offline, or "".
+  function weatherAgeText(fetchedMs, nowMs) {
+    if (!fetchedMs) return "";
+    const minutes = Math.floor((nowMs - fetchedMs) / 60000);
+    if (minutes < 30) return "";
+    return `(weather from ${minutes < 60 ? `${minutes} min` : formatDuration(Math.floor(minutes / 60) * 60)} ago)`;
+  }
+
   // Food places that are closed now but open within the next `within` minutes, soonest first: [{ place, minutes }].
   function foodOpeningSoon(places, now, within = 60) {
     const minutesNow = now.getHours() * 60 + now.getMinutes();
@@ -5524,6 +5557,7 @@
         exams: Array.isArray(data.exams) ? cleanExams(data.exams) : null,
         foodNotes: data.foodNotes && typeof data.foodNotes === "object" ? cleanFoodNotes(data.foodNotes) : null,
         ratings: data.ratings && typeof data.ratings === "object" ? cleanRatings(data.ratings, spots) : null,
+        foodRatings: data.foodRatings && typeof data.foodRatings === "object" ? cleanFoodRatings(data.foodRatings, foodPlaces) : null,
       };
     } catch {
       return null;
@@ -5657,6 +5691,8 @@
   const leaveTimers = new Map();
   let spotRatings = (() => { try { return cleanRatings(JSON.parse(localStorage.getItem("ratings") || "{}"), allSpots); } catch { return {}; } })();
   const saveRatings = () => { try { localStorage.setItem("ratings", JSON.stringify(spotRatings)); } catch { /* storage unavailable: keep in memory */ } };
+  let foodRatings = (() => { try { return cleanFoodRatings(JSON.parse(localStorage.getItem("foodRatings") || "{}"), foodPlaces); } catch { return {}; } })();
+  const saveFoodRatings = () => { try { localStorage.setItem("foodRatings", JSON.stringify(foodRatings)); } catch { /* storage unavailable: keep in memory */ } };
   let exams = loadList("exams", (saved) => saved.filter((exam) => exam && typeof exam.name === "string" && /^\d{4}-\d{2}-\d{2}$/.test(exam.date ?? "")));
   // What the session banner asks after a timer ends: "checkin" (how busy is it?), "break" (take one?), or "again"
   // (study more?), with the spot it's about. Null while a timer runs or nothing is asked.
@@ -6323,11 +6359,24 @@
   });
   document.getElementById("settings").addEventListener("toggle", () => {
     document.getElementById("daily-tip").textContent = `Tip of the day: ${tipOfTheDay(new Date())}`;
+    // Says up front when notifications are blocked, instead of only after the switch is tried.
+    if ("Notification" in window && Notification.permission === "denied") {
+      document.getElementById("session-alerts-note").textContent = "Notifications are blocked for this page. To use them, allow notifications in your browser's site settings.";
+    }
     const rated = ratingsListing(spotRatings, allSpots);
-    document.getElementById("ratings-setting").hidden = rated.length === 0;
+    // Jump links appear for sections that have something in them, and Exams shows how many are coming up.
+    const upcomingExams = exams.filter((exam) => exam.date >= dateKeyFor(new Date())).length;
+    document.getElementById("jump-exams").textContent = upcomingExams ? `Exams (${upcomingExams})` : "Exams";
+    document.getElementById("jump-ratings").hidden = rated.length === 0 && Object.keys(foodRatings).length === 0;
+    document.getElementById("jump-notes").hidden = !Object.values(spotNotes).some((note) => note?.trim());
+    document.getElementById("ratings-setting").hidden = rated.length === 0 && Object.keys(foodRatings).length === 0;
     document.getElementById("ratings-list").innerHTML = rated.map(({ spot, stars }) =>
       `<li><span><span class="rating-inline" aria-hidden="true">${"★".repeat(stars)}</span><span class="visually-hidden">${stars} stars, </span> ${escapeHtml(spot.name)}${(spot.campus ?? "uiuc") !== selectedCampus ? ` (${escapeHtml(campuses[spot.campus ?? "uiuc"].split(" (")[0])})` : ""}</span>
         <button class="clear-reports" data-open-rated="${spot.id}" aria-label="Open ${escapeHtml(spot.name)}">Open</button></li>`).join("");
+    const foodRated = Object.keys(foodRatings).length;
+    document.getElementById("food-ratings-count").hidden = foodRated === 0;
+    const foodWords = `${foodRated} food ${foodRated === 1 ? "place" : "places"}`;
+    document.getElementById("food-ratings-count").textContent = rated.length ? `Plus ${foodWords} you rated, shown with stars in Food.` : `You rated ${foodWords}; they show with stars in Food.`;
     const listing = notesListing(spotNotes, allSpots);
     document.getElementById("notes-setting").hidden = listing.length === 0;
     document.getElementById("notes-list").innerHTML = listing.map(({ spot, preview }) =>
@@ -6395,6 +6444,25 @@
     autoNextSession = event.target.checked;
     writeSetting("autoNext", autoNextSession ? "on" : "");
     showToast(autoNextSession ? "After a break, the next session starts on its own." : "After a break, the app will ask first.");
+  });
+  document.getElementById("clear-ratings").addEventListener("click", () => {
+    const before = { spotRatings, foodRatings };
+    spotRatings = {};
+    foodRatings = {};
+    saveRatings();
+    saveFoodRatings();
+    render();
+    renderFood();
+    document.getElementById("settings").dispatchEvent(new Event("toggle"));
+    showToast("Cleared all your ratings.", () => {
+      ({ spotRatings, foodRatings } = before);
+      saveRatings();
+      saveFoodRatings();
+      render();
+      renderFood();
+      document.getElementById("settings").dispatchEvent(new Event("toggle"));
+      showToast("Ratings are back");
+    });
   });
   document.getElementById("ratings-list").addEventListener("click", (event) => {
     const button = event.target.closest("[data-open-rated]");
@@ -6987,8 +7055,9 @@
     const wetWords = { rain: "Rain", snow: "Snow", storm: "Storms" };
     const wetClock = wetAhead ? campusClock(campus, new Date(wetAhead.timeMs)) : null;
     const wetLine = wetAhead && !isWetWeather(cached?.code) ? ` · <span class="wet-ahead">${wetWords[wetAhead.kind]} likely by ${formatTime(wetClock.getHours() * 60)}</span>` : "";
+    const age = weather && !viewTime ? weatherAgeText(cached?.time, Date.now()) : "";
     document.getElementById("outside-note").innerHTML = `${daylightNote(campus, allSpots, moment)}${weather ? ` · ${icon
-      ? `<svg class="weather-icon ${icon}" viewBox="0 0 24 24" aria-hidden="true">${weatherIcons[icon]}</svg>` : ""}${label}${escapeHtml(weather)}${highLowLine}` : ""}${wetLine}`;
+      ? `<svg class="weather-icon ${icon}" viewBox="0 0 24 24" aria-hidden="true">${weatherIcons[icon]}</svg>` : ""}${label}${escapeHtml(weather)}${highLowLine}` : ""}${wetLine}${age ? ` <span class="weather-age">${age}</span>` : ""}`;
     if (!showWeather || !navigator.onLine || (cached && Date.now() - cached.time < WEATHER_REFRESH_MS)) return;
     weatherCache[campus] = { ...cached, time: Date.now() };
     const [latitude, longitude] = campusCenter(allSpots, campus);
@@ -7061,6 +7130,7 @@
   let foodMode = "open";
   let selectedFoodType = "all";
   let foodSortLatest = false;
+  let foodSortRated = false;
   let foodStarredOnly = false;
   let foodNotesOnly = false;
   let showHiddenFood = false;
@@ -7097,6 +7167,10 @@
     closingLine.hidden = closing.length === 0;
     closingLine.textContent = closing.length ? `Closing within the hour: ${closing.slice(0, 3).map(({ place, minutes }) => `${place.name} (in ${minutes} min)`).join(", ")}${closing.length > 3 ? `, and ${closing.length - 3} more` : ""}.` : "";
     const campusPlaces = foodOnCampus(foodPlaces, selectedCampus).filter((place) => !hiddenFoodKeys.includes(foodKeyFor(place)));
+    const topFood = topRatedOpenFood(campusPlaces, now, foodRatings);
+    const topLine = document.getElementById("food-top");
+    topLine.hidden = !topFood;
+    topLine.innerHTML = topFood ? `Your top-rated open now: <span class="rating-inline" aria-label="${topFood.stars} stars">${"★".repeat(topFood.stars)}</span> ${escapeHtml(topFood.place.name)}, ${escapeHtml(foodStatus(topFood.place, now).text.toLowerCase())}.` : "";
     const modeCounts = foodCountsByMode(campusPlaces, now);
     const typeCounts = foodCountsByType(foodToShow(campusPlaces, now, foodMode).map(({ place }) => place));
     const withCount = (button, count) => {
@@ -7112,7 +7186,9 @@
     soonLine.textContent = soon.length ? `Opening within the hour: ${soon.slice(0, 3).map(({ place, minutes }) => `${place.name} (in ${minutes} min)`).join(", ")}${soon.length > 3 ? `, and ${soon.length - 3} more` : ""}.` : "";
     const fromSpot = currentSpots().find((spot) => spot.id === foodFromSpotId);
     const shownFood = foodToShow(campusFood, now, foodMode, fromSpot?.location ?? lastKnownLocation);
-    const results = favoriteFoodFirst(foodSortLatest ? sortByFoodOpenLatest(shownFood, now) : shownFood, foodFavoriteKeys);
+    const sortedFood = foodSortLatest ? sortByFoodOpenLatest(shownFood, now) : shownFood;
+    // Top rated first puts your ratings ahead of stars; otherwise starred places lead as before.
+    const results = foodSortRated ? sortFoodByRating(sortedFood, foodRatings) : favoriteFoodFirst(sortedFood, foodFavoriteKeys);
     const listed = showAllFood ? results : results.slice(0, FOOD_LIST_LENGTH);
     const foodList = document.getElementById("food-list");
     if (foodOnCampus(foodPlaces, selectedCampus).length === 0) {
@@ -7143,7 +7219,7 @@
         const isExpanded = expandedFoodKey === foodKey;
         const week = isExpanded ? `<dl class="week-hours">${foodWeekHours(place, now).map(({ label, text }) => `<dt>${label}</dt><dd>${text}</dd>`).join("")}</dl>` : "";
         return `<li><button class="food-text food-tap" data-food-key="${escapeHtml(foodKey)}" aria-expanded="${isExpanded}">
-            <span class="food-name">${escapeHtml(place.name)}</span>
+            <span class="food-name">${escapeHtml(place.name)}${foodRatings[foodKey] ? ` <span class="rating-inline" aria-label="You rated it ${foodRatings[foodKey]} stars">${"★".repeat(foodRatings[foodKey])}</span>` : ""}</span>
             <span class="status ${statusClass}">${status.text}</span>
             <span class="food-details">${place.kind}${miles === null ? "" : ` · ${describeDistance(miles)}`}</span>${foodNotes[foodKey] && !isExpanded
               ? `<span class="food-note-line">Note: ${escapeHtml(foodNotes[foodKey])}</span>` : ""}${week}</button>
@@ -7156,6 +7232,9 @@
             <span class="note-count" aria-live="polite">${noteCountText(foodNotes[foodKey] ?? "")}</span>
             <div class="area-choices note-tags" role="group" aria-label="Add to my notes">${foodNoteTags.map((tag) =>
               `<button class="area" data-food-note-tag="${tag}" data-tag-food="${escapeHtml(foodKey)}" aria-pressed="${noteHasTag(foodNotes[foodKey], tag)}">${tag}</button>`).join("")}</div>
+            <div class="rating-row" role="group" aria-label="Your rating of ${escapeHtml(place.name)}"><span class="rating-label">My rating</span>${[1, 2, 3, 4, 5].map((stars) =>
+              `<button class="rating-star${stars <= (foodRatings[foodKey] ?? 0) ? " on" : ""}" data-rate-food="${escapeHtml(foodKey)}" data-stars="${stars}" aria-pressed="${stars === foodRatings[foodKey]}"
+                aria-label="${stars} ${stars === 1 ? "star" : "stars"}">★</button>`).join("")}</div>
             <button class="clear-reports share-hours" data-share-food="${escapeHtml(foodKey)}">Share this place</button>
             <button class="clear-reports share-hours" data-hide-food="${escapeHtml(foodKey)}">${hiddenFoodKeys.includes(foodKey) ? "Show this place again" : "Hide this place"}</button></div>` : ""}</li>`;
       }).join("")}</ul>${hiddenHere ? `<button class="clear-reports" id="toggle-hidden-food">${showHiddenFood ? "Leave hidden places out" : `Show ${hiddenHere} hidden ${hiddenHere === 1 ? "place" : "places"}`}</button>` : ""}${results.length > FOOD_LIST_LENGTH
@@ -7231,6 +7310,10 @@
     mapHidesClosed = !mapHidesClosed;
     event.currentTarget.setAttribute("aria-pressed", String(mapHidesClosed));
     refreshPins();
+  });
+  document.getElementById("map-fit-all").addEventListener("click", () => {
+    spotMap?.closePopup();
+    spotMap?.fitBounds(currentSpots().map((spot) => spot.location), { padding: [24, 24], maxZoom: 16 });
   });
   document.getElementById("map-food-pins").addEventListener("click", (event) => {
     mapShowsFood = !mapShowsFood;
@@ -7408,6 +7491,12 @@
     renderFood();
   });
 
+  document.getElementById("food-top-rated").addEventListener("click", (event) => {
+    foodSortRated = !foodSortRated;
+    event.currentTarget.setAttribute("aria-pressed", String(foodSortRated));
+    showAllFood = false;
+    renderFood();
+  });
   document.getElementById("food-open-latest").addEventListener("click", (event) => {
     foodSortLatest = !foodSortLatest;
     event.currentTarget.setAttribute("aria-pressed", String(foodSortLatest));
@@ -7590,6 +7679,22 @@
     try { return cleanFoodNotes(JSON.parse(localStorage.getItem("foodNotes") || "{}")); } catch { return {}; }
   })();
   document.getElementById("food-list").addEventListener("click", (event) => {
+    const rateButton = event.target.closest("[data-rate-food]");
+    if (rateButton) {
+      const key = rateButton.dataset.rateFood;
+      const before = foodRatings;
+      foodRatings = setRating(foodRatings, key, Number(rateButton.dataset.stars));
+      saveFoodRatings();
+      renderFood();
+      const name = key.split("|")[0];
+      showToast(foodRatings[key] ? `You rated ${name} ${foodRatings[key]} ${foodRatings[key] === 1 ? "star" : "stars"}.` : `Cleared your rating of ${name}.`, () => {
+        foodRatings = before;
+        saveFoodRatings();
+        renderFood();
+        showToast("Rating put back");
+      });
+      return;
+    }
     const tagButton = event.target.closest("[data-food-note-tag]");
     if (tagButton) {
       const box = [...document.querySelectorAll("#food-list textarea[data-note-food]")].find((area) => area.dataset.noteFood === tagButton.dataset.tagFood);
@@ -7815,7 +7920,7 @@
 
   // A backup file holds the same code, so restoring one goes through the same checks and Undo.
   document.getElementById("save-backup-file").addEventListener("click", () => {
-    const code = makeBackup({ favorites: favoriteIds, history: reportHistory, notes: spotNotes, reports, hidden: hiddenSpotIds, foodFavorites: foodFavoriteKeys, studyLog, exams, foodNotes, ratings: spotRatings });
+    const code = makeBackup({ favorites: favoriteIds, history: reportHistory, notes: spotNotes, reports, hidden: hiddenSpotIds, foodFavorites: foodFavoriteKeys, studyLog, exams, foodNotes, ratings: spotRatings, foodRatings });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([code], { type: "text/plain" }));
     link.download = backupFileName(new Date());
@@ -7838,7 +7943,7 @@
   });
 
   document.getElementById("copy-backup").addEventListener("click", async () => {
-    const code = makeBackup({ favorites: favoriteIds, history: reportHistory, notes: spotNotes, reports, hidden: hiddenSpotIds, foodFavorites: foodFavoriteKeys, studyLog, exams, foodNotes, ratings: spotRatings });
+    const code = makeBackup({ favorites: favoriteIds, history: reportHistory, notes: spotNotes, reports, hidden: hiddenSpotIds, foodFavorites: foodFavoriteKeys, studyLog, exams, foodNotes, ratings: spotRatings, foodRatings });
     const box = document.getElementById("backup-code");
     try {
       await navigator.clipboard.writeText(code);
@@ -7872,12 +7977,13 @@
       showToast("That isn't a backup code. Copy it again from your other device.");
       return;
     }
-    const before = { favorites: favoriteIds, history: reportHistory, notes: spotNotes, reports, hidden: hiddenSpotIds, foodFavorites: foodFavoriteKeys, studyLog, exams, foodNotes, ratings: spotRatings };
+    const before = { favorites: favoriteIds, history: reportHistory, notes: spotNotes, reports, hidden: hiddenSpotIds, foodFavorites: foodFavoriteKeys, studyLog, exams, foodNotes, ratings: spotRatings, foodRatings };
     const apply = (data) => {
       // Parts an older backup doesn't have (null) stay as they are on this device.
       if (data.exams) { exams = data.exams; saveList("exams", exams); renderExams(); }
       if (data.foodNotes) { foodNotes = data.foodNotes; try { localStorage.setItem("foodNotes", JSON.stringify(foodNotes)); } catch { /* storage unavailable */ } }
       if (data.ratings) { spotRatings = data.ratings; saveRatings(); }
+      if (data.foodRatings) { foodRatings = data.foodRatings; saveFoodRatings(); }
       favoriteIds = data.favorites;
       reportHistory = data.history;
       spotNotes = data.notes;
@@ -7900,7 +8006,8 @@
     const count = (amount, word) => `${amount} ${word}${amount === 1 ? "" : "s"}`;
     // Names only the parts that had something in them, so the message says what actually came back.
     const parts = [count(restored.favorites.length, "favorite"), count(Object.keys(restored.notes).length, "note"), count(restored.history.length, "history report"),
-      count(restored.studyLog.length, "study session"), restored.exams ? count(restored.exams.length, "exam") : "", restored.ratings ? count(Object.keys(restored.ratings).length, "rating") : ""]
+      count(restored.studyLog.length, "study session"), restored.exams ? count(restored.exams.length, "exam") : "", restored.ratings ? count(Object.keys(restored.ratings).length, "rating") : "",
+      restored.foodRatings ? count(Object.keys(restored.foodRatings).length, "food rating") : ""]
       .filter((part) => part && !part.startsWith("0 "));
     showToast(parts.length ? `Restored ${parts.length > 2 ? `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1)}` : parts.join(" and ")}.` : "Restored the backup. It didn't have anything saved in it.", () => {
       apply(before);
@@ -8628,7 +8735,7 @@
 
   // Reset everything this browser has saved, with a chance to undo.
   document.getElementById("reset-data").addEventListener("click", () => {
-    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "cardFood", "lastBackupNudge", "foodFrom", "motion", "examNote", "lastMonthRecap", "ratings", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
+    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "cardFood", "lastBackupNudge", "foodFrom", "motion", "examNote", "lastMonthRecap", "ratings", "foodRatings", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
       "hiddenSpots", "foodFavorites", "studyLog", "dismissedHoursNotice", "mapsApp", "studyGoal", "sessionAlerts", "seenTips", "openReminders", "soundChoice", "soundVolume", "soundWithTimer"];
     let saved = {};
     try { saved = Object.fromEntries(keys.map((key) => [key, localStorage.getItem(key)])); keys.forEach((key) => localStorage.removeItem(key)); } catch { /* nothing saved */ }
@@ -8636,10 +8743,10 @@
       hidden: hiddenSpotIds, foodFavorites: foodFavoriteKeys, studyLog, dismissed: dismissedHoursNotice, mapsApp, studyGoalHours, sessionAlerts, openReminders,
       campus: selectedCampus, theme: themeChoice, large: document.documentElement.dataset.text === "large", lastSpot, lastFloors, exams, hiddenFoodKeys, recentCampuses, recentSearches, foodNotes, compact: document.documentElement.dataset.density === "compact",
       contrast: document.documentElement.dataset.contrast === "high", units: { ...displayUnits },
-      later: { spotRatings, dailyGoalMinutes, autoNextSession, showCardFood, showExamNote, foodFromSpotId, motion: document.documentElement.dataset.motion } };
+      later: { spotRatings, foodRatings, dailyGoalMinutes, autoNextSession, showCardFood, showExamNote, foodFromSpotId, motion: document.documentElement.dataset.motion } };
     // Settings added later live in their own variables, so they're reset (and restored on Undo) here too.
     const applyLater = (later) => {
-      ({ spotRatings, dailyGoalMinutes, autoNextSession, showCardFood, showExamNote, foodFromSpotId } = later);
+      ({ spotRatings, foodRatings, dailyGoalMinutes, autoNextSession, showCardFood, showExamNote, foodFromSpotId } = later);
       if (later.motion) document.documentElement.dataset.motion = later.motion;
       else delete document.documentElement.dataset.motion;
       document.getElementById("auto-next").checked = autoNextSession;
@@ -8647,7 +8754,7 @@
       document.getElementById("show-exam-note").checked = showExamNote;
       document.getElementById("less-motion").checked = Boolean(later.motion);
     };
-    applyLater({ spotRatings: {}, dailyGoalMinutes: 0, autoNextSession: false, showCardFood: true, showExamNote: true, foodFromSpotId: "", motion: undefined });
+    applyLater({ spotRatings: {}, foodRatings: {}, dailyGoalMinutes: 0, autoNextSession: false, showCardFood: true, showExamNote: true, foodFromSpotId: "", motion: undefined });
     favoriteIds = [];
     reportHistory = [];
     spotNotes = {};
