@@ -64,6 +64,7 @@
     display: flex; justify-content: space-between; align-items: center; gap: 12px; }
   h1 { margin: 0; font-size: 1.3rem; font-weight: 700; letter-spacing: -.01em; color: #ffffff; }
   .sub { color: #ffffff; margin: 2px 0 0; font-size: .85rem; }
+  button.open-count { border: 0; font-family: inherit; cursor: pointer; }
   .open-count { flex: none; color: #ffffff; background: var(--count-bg);
     border-radius: 999px; padding: 4px 12px; font-size: .8rem; font-weight: 600; white-space: nowrap; }
   @media (max-width: 359px) {
@@ -383,7 +384,7 @@
   mark { background: color-mix(in srgb, var(--illini-orange) 25%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
   button.back-to-top { position: fixed; right: 16px; bottom: 20px; z-index: 20; min-height: 44px; padding: 0 14px; border-radius: 999px;
     background: var(--illini-navy); color: #ffffff; border: 1px solid var(--illini-orange); box-shadow: var(--shadow); font-weight: 700; }
-  .exam-actions { display: flex; gap: 10px; flex: none; }
+  .exam-actions { display: flex; flex-wrap: wrap; gap: 0 12px; flex: 0 1 auto; min-width: 0; }
   @media print {
     body.printing-week * { visibility: hidden; }
     body.printing-week #week-table, body.printing-week #week-table * { visibility: visible; }
@@ -424,7 +425,9 @@
   .food-latest { margin: 0; color: var(--accent); font-size: .85rem; font-weight: 600; }
   .food-note-line { display: block; margin-top: 2px; color: var(--accent); font-size: .78rem; }
   .recent-sessions { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 2px; font-size: .85rem; }
-  .recent-sessions li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  /* Rows wrap, so the buttons drop below the text on a small phone instead of squeezing it to one word a line. */
+  .recent-sessions li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px; padding: 4px 0; }
+  .recent-sessions li > span:first-child { flex: 1 1 12em; min-width: 0; }
   .recent-sessions button.clear-reports { margin-top: 0; flex: none; }
   /* The distance gets its own line under the status, so a long one can't push the card (and page) wider. */
   .spot-distance { flex: 1 1 100%; color: var(--muted); font-size: .8rem; }
@@ -542,7 +545,7 @@
       <h1>Study Spot Finder</h1>
       <p class="sub" id="tagline">Find empty study spots at UIUC</p>
     </div>
-    <span class="open-count" id="open-count"></span>
+    <button class="open-count" id="open-count" type="button"></button>
   </div>
 </header>
 <p class="offline-notice" id="offline-notice" role="status" hidden>You're offline. Hours still work and reports save on this device; the map needs internet.</p>
@@ -641,6 +644,10 @@
     <label class="volume-row" for="sound-volume">Volume
       <input type="range" id="sound-volume" min="0" max="100" step="5" value="50">
     </label>
+    <label class="volume-row" for="sound-stop">Stop after
+      <select id="sound-stop" class="food-from"><option value="0">Don't stop</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option></select>
+    </label>
+    <p class="map-note" id="sound-stop-text" aria-live="polite" hidden></p>
     <label class="switch-row"><input type="checkbox" id="sound-with-timer"> Play during study timers</label>
     <p class="map-note" id="sound-note">Made right in the app, so it works offline. On iPhone, turn off silent mode if you hear nothing.</p>
   </section>
@@ -804,6 +811,7 @@
       <p class="location-problem" id="exam-error" role="alert" hidden>Add a name and a date.</p>
       <ul class="recent-sessions" id="exam-list"></ul>
       <button class="clear-reports" id="all-exams-calendar" hidden>Add all exams to my calendar</button>
+      <p class="map-note" id="past-exams" hidden></p>
     </div>
     <div class="setting" id="reminder-setting" hidden>
       <span class="offer-filter-label">Your reminders</span>
@@ -825,6 +833,7 @@
       <button class="offer" id="reset-data">Erase all my data on this device</button>
       <p class="map-note">Removes favorites, hidden spots, notes, reports, history, study time, and settings. You can undo right after.</p>
     </div>
+    <p class="map-note daily-tip" id="daily-tip"></p>
     <p class="map-note">On a keyboard: press / to search, ? for every shortcut, and Esc to close an open spot.</p>
     <button class="offer" id="show-shortcuts">Keyboard shortcuts</button>
     <button class="offer" id="show-tips">Show "How it works" again</button>
@@ -4848,6 +4857,64 @@
     return log.filter((entry) => entry.spotId === spotId && dateKeyFor(new Date(entry.endTime)) === dateKeyFor(now)).reduce((total, entry) => total + entry.minutes, 0);
   }
 
+  // Whether a note already has a quick tag on a line of its own, and adding or removing it with one tap.
+  function noteHasTag(note, tag) {
+    return (note ?? "").split("\n").some((line) => line.trim().toLowerCase() === tag.toLowerCase());
+  }
+  function toggleNoteTag(note, tag) {
+    if (!noteHasTag(note, tag)) return addNoteTag(note, tag);
+    return (note ?? "").split("\n").filter((line) => line.trim().toLowerCase() !== tag.toLowerCase()).join("\n").trim();
+  }
+  const foodNoteTags = ["Mobile order", "Cheap", "Vegetarian options", "Quick", "Seating"];
+
+  // What's different about today's hours, like "Closes 6pm today (usually 2am)", or "" on a normal day.
+  function specialHoursText(spot, now) {
+    if (!hasSpecialHours(spot, now)) return "";
+    const today = hoursOn(spot, now);
+    const usual = spot.hours?.[now.getDay()] ?? null;
+    const time = (minutes) => formatTime(minutes % 1440);
+    const range = ([open, close]) => (open === 0 && close >= 1440 ? "open 24 hours" : `${time(open)}–${time(close)}`);
+    if (today === null) return "Closed today (usually open)";
+    if (usual === null) return `Open ${range(today).replace("open ", "")} today (usually closed)`;
+    if (today[1] !== usual[1] && today[0] === usual[0]) return `Closes ${time(today[1])} today (usually ${time(usual[1])})`;
+    if (today[0] !== usual[0] && today[1] === usual[1]) return `Opens ${time(today[0])} today (usually ${time(usual[0])})`;
+    return `Today: ${range(today)} (usually ${range(usual)})`;
+  }
+
+  // Your longest single study session, in minutes, or 0.
+  function longestSession(log) {
+    return log.reduce((longest, entry) => Math.max(longest, entry.minutes), 0);
+  }
+
+  // One tip a day, the same all day, cycling through the list.
+  const dailyTips = [
+    "Press / to search and Enter to open the top spot.",
+    "Tap Pick a spot for me, then Another for a different one.",
+    "Add an exam in Settings to count down to it and log study time toward it.",
+    "Tap a day in the study chart to see where you studied.",
+    "Use \"Or I'm at\" in Map to see distances without sharing your location.",
+    "The + Outlets and + Quiet tags in a spot's notes make it easy to find again with My notes.",
+    "Show what's open at, in Filters, plans ahead for tonight or tomorrow.",
+    "Back up from Settings so your notes and study time survive a new phone.",
+  ];
+  function tipOfTheDay(date) {
+    const dayNumber = Math.floor(new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime() / 86400000);
+    return dailyTips[((dayNumber % dailyTips.length) + dailyTips.length) % dailyTips.length];
+  }
+
+  // Exams that have passed, newest first, up to limit.
+  function pastExams(exams, now, limit = 3) {
+    const todayKey = dateKeyFor(now);
+    return exams.filter((exam) => exam.date < todayKey).sort((a, b) => b.date.localeCompare(a.date)).slice(0, limit);
+  }
+
+  // "Stops in 25 min" for a focus sound set to stop on its own, or "".
+  function soundTimerText(stopAtMs, nowMs) {
+    if (!stopAtMs || stopAtMs <= nowMs) return "";
+    const minutes = Math.ceil((stopAtMs - nowMs) / 60000);
+    return `Stops in ${minutes < 60 ? `${minutes} min` : formatDuration(minutes)}`;
+  }
+
   // Food places that are closed now but open within the next `within` minutes, soonest first: [{ place, minutes }].
   function foodOpeningSoon(places, now, within = 60) {
     const minutesNow = now.getHours() * 60 + now.getMinutes();
@@ -5297,7 +5364,7 @@
     const month = monthMinutes(studyLog, now);
     const records = document.getElementById("study-records");
     records.hidden = !best;
-    records.textContent = best ? `${month ? `This month: ${formatDuration(month)}. ` : ""}Your best day: ${dayNames[best.date.getDay()]}, ${monthNames[best.date.getMonth()]} ${best.date.getDate()} (${formatDuration(best.minutes)}). Average session: ${formatDuration(averageSessionMinutes(studyLog))}.${longestStreak(studyLog) >= 2 ? ` Longest streak: ${longestStreak(studyLog)} days.` : ""}` : "";
+    records.textContent = best ? `${month ? `This month: ${formatDuration(month)}. ` : ""}Your best day: ${dayNames[best.date.getDay()]}, ${monthNames[best.date.getMonth()]} ${best.date.getDate()} (${formatDuration(best.minutes)}). Average session: ${formatDuration(averageSessionMinutes(studyLog))}, longest ${formatDuration(longestSession(studyLog))}.${longestStreak(studyLog) >= 2 ? ` Longest streak: ${longestStreak(studyLog)} days.` : ""}` : "";
     const topSpots = minutesBySpot(studyLog, allSpots, now);
     document.getElementById("study-top-spots").hidden = topSpots.length === 0;
     document.getElementById("study-top-spots").textContent = topSpots.length ? `Top spots, last 30 days: ${topSpots.map(({ spot, minutes }) => `${spot.name} ${formatDuration(minutes)}`).join(" · ")}` : "";
@@ -5416,7 +5483,8 @@
     card?.classList.add("picked");
     setTimeout(() => card?.classList.remove("picked"), 4000);
     pickedSpotIds = [...pickedSpotIds, pick.spot.id];
-    showToast(`Try ${pick.spot.name}: ${pick.reason}`, candidates.length > 1 ? pickSpot : null, "Another");
+    const topNote = pick.spot.id === topSpotId(studyLog) ? " · your top spot" : "";
+    showToast(`Try ${pick.spot.name}: ${pick.reason}${topNote}`, candidates.length > 1 ? pickSpot : null, "Another");
   }
 
   function renderCategoryButtons() {
@@ -5561,7 +5629,7 @@
           placeholder="Like: outlets by the east windows">${escapeHtml(spotNotes[spot.id] ?? "")}</textarea>
         <span class="note-count" aria-live="polite">${noteCountText(spotNotes[spot.id] ?? "")}</span>
         <div class="area-choices note-tags" role="group" aria-label="Add to my notes">${noteTags.map((tag) =>
-          `<button class="area" data-action="note-tag" data-spot="${spot.id}" data-tag="${tag}">+ ${tag}</button>`).join("")}</div></div>`;
+          `<button class="area" data-action="note-tag" data-spot="${spot.id}" data-tag="${tag}" aria-pressed="${noteHasTag(spotNotes[spot.id], tag)}">${tag}</button>`).join("")}</div></div>`;
   }
 
   // A thin bar for one day in the week list: green while open, so the week's pattern shows at a glance.
@@ -5781,7 +5849,15 @@
     document.getElementById("exam-list").innerHTML = [...exams].sort((a, b) => a.date.localeCompare(b.date)).filter((exam) => exam.date >= todayKey).map((exam, index) =>
       `<li><span>${escapeHtml(exam.name)} · ${(() => { const [year, month, day] = exam.date.split("-").map(Number); const date = new Date(year, month - 1, day);
         return `${dayNames[date.getDay()]}, ${monthNames[date.getMonth()]} ${date.getDate()}`; })()} · <strong>${examDaysText(exam.date, now)}</strong>${examStudyMinutes(exam, studyLog) ? ` · ${formatDuration(examStudyMinutes(exam, studyLog))} studied` : ""}</span><span class="exam-actions"><button class="clear-reports" data-exam-calendar="${escapeHtml(exam.name)}|${exam.date}">Calendar</button>
+        <button class="clear-reports" data-study-exam="${escapeHtml(exam.name)}">Study for this</button>
         <button class="clear-reports" data-remove-exam="${escapeHtml(exam.name)}|${exam.date}">Remove</button></span></li>`).join("");
+    const past = pastExams(exams, now);
+    document.getElementById("past-exams").hidden = past.length === 0;
+    document.getElementById("past-exams").textContent = past.length ? `Recent exams: ${past.map((exam) => {
+      const [year, month, day] = exam.date.split("-").map(Number);
+      const studied = examStudyMinutes(exam, studyLog);
+      return `${exam.name} (${monthNames[month - 1]} ${day}${studied ? `, ${formatDuration(studied)} studied` : ""})`;
+    }).join(" · ")}` : "";
   }
   document.getElementById("add-exam").addEventListener("click", () => {
     const dateValue = document.getElementById("exam-date").value;
@@ -5813,7 +5889,13 @@
     try { localStorage.setItem("lastBackup", String(Date.now())); } catch { /* storage unavailable */ }
     renderBackupReminder();
   }
+  document.getElementById("open-count").addEventListener("click", () => {
+    const list = document.getElementById("spot-list");
+    list.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    list.focus({ preventScroll: true });
+  });
   document.getElementById("settings").addEventListener("toggle", () => {
+    document.getElementById("daily-tip").textContent = `Tip of the day: ${tipOfTheDay(new Date())}`;
     renderBackupReminder();
     const text = notesCountText(spotNotes, foodNotes);
     document.getElementById("notes-count").hidden = !text;
@@ -5830,6 +5912,17 @@
     showToast(`Opening it adds ${upcoming.length} exams to your calendar.`);
   });
   document.getElementById("exam-list").addEventListener("click", (event) => {
+    const studyButton = event.target.closest("[data-study-exam]");
+    if (studyButton) {
+      // The next timer is logged for this exam; then the app picks a good open spot to do it at.
+      lastTask = studyButton.dataset.studyExam;
+      document.getElementById("settings").open = false;
+      window.scrollTo({ top: 0 });
+      pickedSpotIds = [];
+      pickSpot();
+      setTimeout(() => showToast(`Your next study timer counts toward ${lastTask}. Open a spot and tap Study here.`), 4500);
+      return;
+    }
     const calendarButton = event.target.closest("[data-exam-calendar]");
     if (calendarButton) {
       const exam = exams.find((item) => `${item.name}|${item.date}` === calendarButton.dataset.examCalendar);
@@ -5905,6 +5998,7 @@
     renderStudyTime();
     const openCount = currentSpots().filter((spot) => openStatus(spot, now).isOpen).length;
     document.getElementById("open-count").textContent = `${openCount} of ${currentSpots().length} open`;
+    document.getElementById("open-count").setAttribute("aria-label", `${openCount} of ${currentSpots().length} open. Go to the list`);
     renderSchoolCounts();
     renderWeekTable();
     renderExams();
@@ -6012,7 +6106,7 @@
             ${usualLine(spot, now, level)}
             ${tagsLine(spot, now)}
             ${noteSnippet(spotNotes[spot.id]) ? `<span class="card-note"><span class="visually-hidden">Your note: </span>${escapeHtml(noteSnippet(spotNotes[spot.id]))}</span>` : ""}
-            ${hasSpecialHours(spot, now) ? `<span class="special-tag">Special hours today</span>` : ""}
+            ${hasSpecialHours(spot, now) ? `<span class="special-tag">${specialHoursText(spot, now)}</span>` : ""}
             ${hiddenSpotIds.includes(spot.id) ? `<span class="special-tag hidden-tag">Hidden</span>` : ""}
             ${spot.id === topSpotId(studyLog) ? `<span class="special-tag top-tag">Your top spot</span>` : ""}
             ${studiedTodayMinutes(spot.id, studyLog, new Date()) ? `<span class="special-tag today-tag">Studied here today · ${formatDuration(studiedTodayMinutes(spot.id, studyLog, new Date()))}</span>` : ""}
@@ -6169,9 +6263,11 @@
       // Updates the box in place, so the panel doesn't redraw while you're adding.
       const box = document.getElementById(`note-${button.dataset.spot}`);
       if (!box) return;
-      box.value = addNoteTag(box.value, button.dataset.tag);
+      box.value = toggleNoteTag(box.value, button.dataset.tag);
       box.dispatchEvent(new Event("input", { bubbles: true }));
-      showToast(`Added "${button.dataset.tag}" to your notes.`);
+      const added = noteHasTag(box.value, button.dataset.tag);
+      button.setAttribute("aria-pressed", String(added));
+      showToast(added ? `Added "${button.dataset.tag}" to your notes.` : `Took "${button.dataset.tag}" out of your notes.`);
       return;
     } else if (button.dataset.action === "use-task") {
       // Fills the box without re-rendering, so nothing else in the panel resets.
@@ -6440,6 +6536,8 @@
             <textarea id="food-note-${escapeHtml(foodKey)}" data-note-food="${escapeHtml(foodKey)}" rows="2" maxlength="${NOTE_LIMIT}"
               placeholder="Like: mobile order ahead at lunch">${escapeHtml(foodNotes[foodKey] ?? "")}</textarea>
             <span class="note-count" aria-live="polite">${noteCountText(foodNotes[foodKey] ?? "")}</span>
+            <div class="area-choices note-tags" role="group" aria-label="Add to my notes">${foodNoteTags.map((tag) =>
+              `<button class="area" data-food-note-tag="${tag}" data-tag-food="${escapeHtml(foodKey)}" aria-pressed="${noteHasTag(foodNotes[foodKey], tag)}">${tag}</button>`).join("")}</div>
             <button class="clear-reports share-hours" data-share-food="${escapeHtml(foodKey)}">Share this place</button>
             <button class="clear-reports share-hours" data-hide-food="${escapeHtml(foodKey)}">${hiddenFoodKeys.includes(foodKey) ? "Show this place again" : "Hide this place"}</button></div>` : ""}</li>`;
       }).join("")}</ul>${hiddenHere ? `<button class="clear-reports" id="toggle-hidden-food">${showHiddenFood ? "Leave hidden places out" : `Show ${hiddenHere} hidden ${hiddenHere === 1 ? "place" : "places"}`}</button>` : ""}${results.length > FOOD_LIST_LENGTH
@@ -6851,6 +6949,15 @@
     try { return cleanFoodNotes(JSON.parse(localStorage.getItem("foodNotes") || "{}")); } catch { return {}; }
   })();
   document.getElementById("food-list").addEventListener("click", (event) => {
+    const tagButton = event.target.closest("[data-food-note-tag]");
+    if (tagButton) {
+      const box = [...document.querySelectorAll("#food-list textarea[data-note-food]")].find((area) => area.dataset.noteFood === tagButton.dataset.tagFood);
+      if (!box) return;
+      box.value = toggleNoteTag(box.value, tagButton.dataset.foodNoteTag);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      tagButton.setAttribute("aria-pressed", String(noteHasTag(box.value, tagButton.dataset.foodNoteTag)));
+      return;
+    }
     if (event.target.closest("#toggle-hidden-food")) {
       showHiddenFood = !showHiddenFood;
       renderFood();
@@ -7288,12 +7395,34 @@
     soundChoice = name;
     writeSetting("soundChoice", name);
     renderSounds();
+    scheduleSoundStop();
   }
 
+  // A focus sound can stop on its own after a set time, like a sleep timer.
+  let soundStopAt = 0;
+  let soundStopTimer = null;
+  function scheduleSoundStop() {
+    clearTimeout(soundStopTimer);
+    const minutes = Number(document.getElementById("sound-stop").value);
+    soundStopAt = playingSound && minutes ? Date.now() + minutes * 60000 : 0;
+    if (soundStopAt) soundStopTimer = setTimeout(() => { stopSound(); showToast("Focus sound stopped, as you asked."); }, minutes * 60000);
+    renderSoundStop();
+  }
+  function renderSoundStop() {
+    const text = playingSound ? soundTimerText(soundStopAt, Date.now()) : "";
+    document.getElementById("sound-stop-text").hidden = !text;
+    document.getElementById("sound-stop-text").textContent = text;
+  }
+  document.getElementById("sound-stop").addEventListener("change", scheduleSoundStop);
+  setInterval(renderSoundStop, 30000);
+
   function stopSound(shouldRender = true) {
+    clearTimeout(soundStopTimer);
+    soundStopAt = 0;
     stopCurrentSound?.();
     stopCurrentSound = null;
     playingSound = null;
+    renderSoundStop();
     if (shouldRender) renderSounds();
   }
 
