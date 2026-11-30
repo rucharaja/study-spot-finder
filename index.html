@@ -407,6 +407,10 @@
   .calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; max-width: 260px; margin-top: 4px; }
   .calendar-day { color: var(--muted); font-size: .65rem; text-align: center; }
   .calendar-cell { aspect-ratio: 1; border-radius: 3px; border: 1px solid var(--border); background: var(--card); }
+  .study-bar.goal-met { background: var(--empty); }
+  .calendar-cell.today { outline: 2px solid var(--illini-navy); outline-offset: 1px; }
+  :root[data-theme="dark"] .calendar-cell.today { outline-color: #ffffff; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .calendar-cell.today { outline-color: #ffffff; } }
   button.calendar-cell { display: block; width: 100%; min-height: 0; padding: 0; cursor: pointer; }
   [data-goal].suggested-goal { border-style: dashed; border-color: var(--illini-orange); }
   .calendar-cell.level-1 { background: color-mix(in srgb, var(--illini-orange) 30%, var(--card)); border-color: transparent; }
@@ -758,6 +762,7 @@
     <label class="switch-row"><input type="checkbox" id="use-kilometers"> Metric units (kilometers and °C)</label>
     <label class="switch-row"><input type="checkbox" id="show-weather"> Show the weather (asks Open-Meteo, sending only the school's location)</label>
     <label class="switch-row"><input type="checkbox" id="compact-list"> Compact list (name, status, and busyness only)</label>
+    <label class="switch-row"><input type="checkbox" id="card-food"> Show the nearest food on each spot</label>
     <div class="setting">
       <span class="offer-filter-label" id="maps-label">Walking directions open in</span>
       <div class="offer-choices" role="group" aria-labelledby="maps-label">
@@ -4801,7 +4806,7 @@
   }
 
   // A recap of last week (Monday to Sunday) for the first visit of a new week, or "" when there was no study.
-  function weeklyRecapText(log, spots, now) {
+  function weeklyRecapText(log, spots, now, goalHours = 0) {
     const thisMonday = startOfWeek(now);
     const lastMonday = daysLater(thisMonday, -7);
     const entries = log.filter((entry) => entry.endTime >= lastMonday.getTime() && entry.endTime < thisMonday.getTime());
@@ -4811,7 +4816,8 @@
     const bySpot = {};
     for (const entry of entries) bySpot[entry.spotId] = (bySpot[entry.spotId] ?? 0) + entry.minutes;
     const [topId] = Object.entries(bySpot).sort((a, b) => b[1] - a[1])[0];
-    return `Last week: ${formatDuration(minutes)} over ${days} ${days === 1 ? "day" : "days"}, mostly at ${spots.find((spot) => spot.id === topId)?.name ?? "a spot"}. New week, fresh start.`;
+    const goalMet = goalHours && minutes >= goalHours * 60 ? ` You met your ${goalHours} h goal.` : "";
+    return `Last week: ${formatDuration(minutes)} over ${days} ${days === 1 ? "day" : "days"}, mostly at ${spots.find((spot) => spot.id === topId)?.name ?? "a spot"}.${goalMet} New week, fresh start.`;
   }
 
   // The spot you've studied at most (by minutes), once you have at least minSessions sessions, or null.
@@ -5111,6 +5117,35 @@
   // A thank-you when your report count reaches 10, 25, 50, 100, 250, or 500, or "".
   function reportMilestoneText(total) {
     return [10, 25, 50, 100, 250, 500].includes(total) ? `That's ${total} reports. Thanks for helping people find seats!` : "";
+  }
+
+  // The highest and lowest forecast temperatures (°F) between two moments, from the hourly forecast, or null.
+  function dayHighLow(hourly, startMs, endMs) {
+    if (!hourly?.time) return null;
+    const temperatures = hourly.time.map((time, index) => [Date.parse(`${time}:00Z`), hourly.temperature_2m[index]])
+      .filter(([timeMs, temperature]) => timeMs >= startMs && timeMs < endMs && Number.isFinite(temperature)).map(([, temperature]) => temperature);
+    return temperatures.length ? { high: Math.max(...temperatures), low: Math.min(...temperatures) } : null;
+  }
+
+  // Spots Pick a spot for me can choose from: open long enough for your usual session when any are, otherwise open
+  // at least another hour. fitsUsual says which.
+  function pickCandidates(spots, now, usualMinutes) {
+    const hour = spots.filter((spot) => minutesUntilClose(spot, now) >= CLOSING_SOON_MINUTES);
+    if (!usualMinutes || usualMinutes <= CLOSING_SOON_MINUTES) return { spots: hour, fitsUsual: false };
+    const long = hour.filter((spot) => minutesUntilClose(spot, now) >= usualMinutes);
+    return long.length ? { spots: long, fitsUsual: true } : { spots: hour, fitsUsual: false };
+  }
+
+  // Reports you've made today.
+  function reportsTodayCount(history, now) {
+    return history.filter((entry) => dateKeyFor(new Date(entry.time)) === dateKeyFor(now)).length;
+  }
+
+  // Whether to remind you to back up on this visit: you have data, haven't backed up in 30 days, and weren't reminded
+  // in the last 30 days.
+  function backupNudgeDue(lastBackupMs, lastNudgeMs, nowMs, hasData) {
+    const month = 30 * 86400000;
+    return Boolean(hasData) && nowMs - (lastBackupMs || 0) > month && nowMs - (lastNudgeMs || 0) > month;
   }
 
   // Food places that are closed now but open within the next `within` minutes, soonest first: [{ place, minutes }].
@@ -5512,6 +5547,7 @@
   const writeSetting = (key, value) => { try { localStorage.setItem(key, value); } catch { /* storage unavailable: keep in memory */ } };
   let mapsApp = readSetting("mapsApp", "google") === "apple" ? "apple" : "google";
   let autoNextSession = readSetting("autoNext", "") === "on";
+  let showCardFood = readSetting("cardFood", "on") !== "off";
   let dailyGoalMinutes = [0, 60, 120, 180, 240].includes(Number(readSetting("dailyGoal", "0"))) ? Number(readSetting("dailyGoal", "0")) : 0;
   let studyGoalHours = [0, 5, 10, 15, 20].includes(Number(readSetting("studyGoal", "0"))) ? Number(readSetting("studyGoal", "0")) : 0;
   let sessionAlerts = readSetting("sessionAlerts", "off") === "on";
@@ -5552,7 +5588,8 @@
     const { total, thisWeek } = reportCounts(reportHistory, Date.now());
     const line = document.getElementById("report-count");
     line.hidden = total === 0;
-    line.textContent = total ? `You've reported ${total} ${total === 1 ? "time" : "times"}, ${thisWeek} this week. Thanks for helping others find a seat.` : "";
+    const today = reportsTodayCount(reportHistory, new Date());
+    line.textContent = total ? `You've reported ${total} ${total === 1 ? "time" : "times"}, ${thisWeek} this week${today ? ` (${today} today)` : ""}. Thanks for helping others find a seat.` : "";
   }
 
   function renderStudyTime() {
@@ -5597,15 +5634,15 @@
     chart.hidden = most === 0;
     chart.innerHTML = most === 0 ? "" : `<ul class="study-bars" aria-label="Minutes studied each day this week. Tap a day for details.">${days.map(({ label, minutes }, index) =>
       `<li><button class="study-day" data-days-ago="${6 - index}"><span class="study-bar-value" aria-hidden="true">${minutes ? shortDuration(minutes) : ""}</span>
-        <span class="study-bar" style="height:${Math.max(minutes ? 6 : 2, Math.round(minutes / most * 64))}px"></span>
+        <span class="study-bar${dailyGoalMinutes && minutes >= dailyGoalMinutes ? " goal-met" : ""}" style="height:${Math.max(minutes ? 6 : 2, Math.round(minutes / most * 64))}px"></span>
         <span class="study-bar-label">${label}</span><span class="visually-hidden">: ${minutes ? formatDuration(minutes) : "none"}</span></button></li>`).join("")}</ul>
-      <p class="map-note">Since Monday: ${formatDuration(weekSoFarMinutes(studyLog, now))}. Tap a day for details.</p>`;
+      <p class="map-note">Since Monday: ${formatDuration(weekSoFarMinutes(studyLog, now))}. Tap a day for details.${dailyGoalMinutes ? " Green bars met your daily goal." : ""}</p>`;
     const calendar = studyCalendar(studyLog, now);
     const calendarBox = document.getElementById("study-calendar");
     calendarBox.hidden = calendar.every((week) => week.every(({ minutes }) => minutes === 0));
     calendarBox.innerHTML = calendarBox.hidden ? "" : `<p class="offer-filter-label">Last 5 weeks</p><div class="calendar-grid" role="img"
       aria-label="Study time each day over the last five weeks">${dayNames.map((name) => `<span class="calendar-day">${name[0]}</span>`).join("")}${calendar.flat()
-      .map(({ date, minutes }) => date > now ? `<span class="calendar-cell future"></span>` : `<button class="calendar-cell level-${studyLevel(minutes)}" data-calendar-day="${dateKeyFor(date)}"
+      .map(({ date, minutes }) => date > now ? `<span class="calendar-cell future"></span>` : `<button class="calendar-cell level-${studyLevel(minutes)}${dateKeyFor(date) === dateKeyFor(now) ? " today" : ""}" data-calendar-day="${dateKeyFor(date)}"
         aria-label="${monthNames[date.getMonth()]} ${date.getDate()}: ${minutes ? formatDuration(minutes) : "no study"}" title="${monthNames[date.getMonth()]} ${date.getDate()}: ${minutes ? formatDuration(minutes) : "no study"}"></button>`).join("")}</div>
       <p class="map-note calendar-weeks">Each row, Sunday to Saturday, oldest first: ${calendar.map((week) => shortDuration(week.reduce((total, { minutes }) => total + minutes, 0))).join(" · ")}</p>
       <p class="map-note">Darker squares mean more study time that day.</p>`;
@@ -5695,7 +5732,7 @@
     const now = campusNow();
     const wet = showWeather && isWetWeather(weatherCache[selectedCampus]?.code);
     // Only spots open for another hour can be picked, so those are the ones "Another" cycles through.
-    const candidates = spotsMatchingNow(now).filter((spot) => minutesUntilClose(spot, now) >= CLOSING_SOON_MINUTES);
+    const { spots: candidates, fitsUsual } = pickCandidates(spotsMatchingNow(now), now, usualMinutes);
     // Once every candidate has been offered, a new round starts.
     if (candidates.every((spot) => pickedSpotIds.includes(spot.id))) pickedSpotIds = [];
     const pick = pickSpotForMe(spotsForAnotherPick(candidates, pickedSpotIds), now, reports, favoriteIds, lastKnownLocation, wet);
@@ -5711,7 +5748,7 @@
     card?.classList.add("picked");
     setTimeout(() => card?.classList.remove("picked"), 4000);
     pickedSpotIds = [...pickedSpotIds, pick.spot.id];
-    const topNote = pick.spot.id === topSpotId(studyLog) ? " · your top spot" : "";
+    const topNote = `${pick.spot.id === topSpotId(studyLog) ? " · your top spot" : ""}${fitsUsual ? ` · open for your usual ${formatDuration(usualMinutes)}` : ""}`;
     showToast(`Try ${pick.spot.name}: ${pick.reason}${topNote}`, candidates.length > 1 ? pickSpot : null, "Another");
   }
 
@@ -5843,8 +5880,9 @@
     const closure = nextUnusualClosure(spot, displayTime());
     const closureLine = closure ? `<p class="hours-source">Next unusual closure: ${dayNames[closure.getDay()]}, ${monthNames[closure.getMonth()]} ${closure.getDate()}.</p>` : "";
     const stats = spotStats(spot.id, studyLog, reportHistory);
-    const leave = !viewTime && lastKnownLocation ? leaveByTime(spot, campusClock(spot.campus), distanceMiles(lastKnownLocation, spot.location)) : null;
-    const leaveLine = leave ? `<p class="leave-by">Leave by ${formatTime(leave.leaveBy.getHours() * 60 + leave.leaveBy.getMinutes())} to get an hour here before it closes at ${formatTime(leave.closesAt.getHours() * 60 + leave.closesAt.getMinutes())}.</p>` : "";
+    const stay = usualMinutes ?? 60;
+    const leave = !viewTime && lastKnownLocation ? leaveByTime(spot, campusClock(spot.campus), distanceMiles(lastKnownLocation, spot.location), stay) : null;
+    const leaveLine = leave ? `<p class="leave-by">Leave by ${formatTime(leave.leaveBy.getHours() * 60 + leave.leaveBy.getMinutes())} to get ${stay === 60 ? "an hour" : formatDuration(stay)} here before it closes at ${formatTime(leave.closesAt.getHours() * 60 + leave.closesAt.getMinutes())}.</p>` : "";
     const lastVisit = [spotMinutesThisWeek(spot.id, studyLog, new Date()) ? `This week: ${formatDuration(spotMinutesThisWeek(spot.id, studyLog, new Date()))}.` : "",
       lastVisitText(spot.id, studyLog, new Date())].filter(Boolean).join(" ");
     const statsLine = stats.sessions || stats.reports ? `<p class="spot-stats">You: ${[
@@ -6163,6 +6201,12 @@
       renderStudyTime();
     });
   }
+  document.getElementById("card-food").checked = showCardFood;
+  document.getElementById("card-food").addEventListener("change", (event) => {
+    showCardFood = event.target.checked;
+    writeSetting("cardFood", showCardFood ? "on" : "off");
+    render();
+  });
   document.getElementById("auto-next").checked = autoNextSession;
   document.getElementById("clear-all-reports").addEventListener("click", () => {
     const reportsBefore = reports;
@@ -6367,7 +6411,7 @@
 
   // The card's line naming nearby food; closed spots skip it, since you wouldn't be heading there now.
   function foodLine(spot, status, now) {
-    if (status.isOpen === false) return "";
+    if (status.isOpen === false || !showCardFood) return "";
     const lateOnly = selectedOfferIds.includes(LATE_FOOD_FILTER);
     const nearby = nearestFood(spot, foodPlaces, now, lateOnly, foodFavoriteKeys);
     if (!nearby) return "";
@@ -6714,12 +6758,22 @@
     const code = viewTime ? hourlyCodeAt(cached?.hourly, moment.getTime()) : cached?.code;
     const icon = weather && Number.isFinite(code) ? weatherIconKind(code, isDarkOutside(campus, allSpots, moment)) : null;
     const label = viewTime && weather ? "Forecast then: " : "";
+    // Today's high and low, from the campus's midnight to the next, in the units chosen in Settings.
+    const campusToday = campusClock(campus);
+    const dayStart = realMoment(campus, new Date(campusToday.getFullYear(), campusToday.getMonth(), campusToday.getDate())).getTime();
+    const highLow = showWeather && !viewTime ? dayHighLow(cached?.hourly, dayStart, dayStart + 86400000) : null;
+    const degrees = (fahrenheit) => `${Math.round(displayUnits.kilometers ? (fahrenheit - 32) * 5 / 9 : fahrenheit)}°`;
+    // The reading right now counts too, so "now" never falls outside the day's range.
+    const nowTemperature = cached?.current?.temperature_2m;
+    const high = highLow && Math.max(highLow.high, Number.isFinite(nowTemperature) ? nowTemperature : -Infinity);
+    const low = highLow && Math.min(highLow.low, Number.isFinite(nowTemperature) ? nowTemperature : Infinity);
+    const highLowLine = highLow && weather ? ` · high ${degrees(high)}, low ${degrees(low)}` : "";
     const wetAhead = showWeather && !viewTime ? wetHourAhead(cached?.hourly, moment.getTime()) : null;
     const wetWords = { rain: "Rain", snow: "Snow", storm: "Storms" };
     const wetClock = wetAhead ? campusClock(campus, new Date(wetAhead.timeMs)) : null;
     const wetLine = wetAhead && !isWetWeather(cached?.code) ? ` · <span class="wet-ahead">${wetWords[wetAhead.kind]} likely by ${formatTime(wetClock.getHours() * 60)}</span>` : "";
     document.getElementById("outside-note").innerHTML = `${daylightNote(campus, allSpots, moment)}${weather ? ` · ${icon
-      ? `<svg class="weather-icon ${icon}" viewBox="0 0 24 24" aria-hidden="true">${weatherIcons[icon]}</svg>` : ""}${label}${escapeHtml(weather)}` : ""}${wetLine}`;
+      ? `<svg class="weather-icon ${icon}" viewBox="0 0 24 24" aria-hidden="true">${weatherIcons[icon]}</svg>` : ""}${label}${escapeHtml(weather)}${highLowLine}` : ""}${wetLine}`;
     if (!showWeather || !navigator.onLine || (cached && Date.now() - cached.time < WEATHER_REFRESH_MS)) return;
     weatherCache[campus] = { ...cached, time: Date.now() };
     const [latitude, longitude] = campusCenter(allSpots, campus);
@@ -6836,6 +6890,8 @@
     };
     for (const button of document.querySelectorAll("[data-food-mode]")) withCount(button, modeCounts[button.dataset.foodMode]);
     for (const button of document.querySelectorAll("[data-food-type]")) withCount(button, typeCounts[button.dataset.foodType]);
+    withCount(document.getElementById("food-starred-only"), campusPlaces.filter((place) => foodFavoriteKeys.includes(foodKeyFor(place))).length);
+    withCount(document.getElementById("food-notes-only"), campusPlaces.filter((place) => foodNotes[foodKeyFor(place)]?.trim()).length);
     const soonLine = document.getElementById("food-soon");
     soonLine.hidden = soon.length === 0;
     soonLine.textContent = soon.length ? `Opening within the hour: ${soon.slice(0, 3).map(({ place, minutes }) => `${place.name} (in ${minutes} min)`).join(", ")}${soon.length > 3 ? `, and ${soon.length - 3} more` : ""}.` : "";
@@ -8312,7 +8368,7 @@
 
   // Reset everything this browser has saved, with a chance to undo.
   document.getElementById("reset-data").addEventListener("click", () => {
-    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
+    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "cardFood", "lastBackupNudge", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
       "hiddenSpots", "foodFavorites", "studyLog", "dismissedHoursNotice", "mapsApp", "studyGoal", "sessionAlerts", "seenTips", "openReminders", "soundChoice", "soundVolume", "soundWithTimer"];
     let saved = {};
     try { saved = Object.fromEntries(keys.map((key) => [key, localStorage.getItem(key)])); keys.forEach((key) => localStorage.removeItem(key)); } catch { /* nothing saved */ }
@@ -8532,9 +8588,19 @@
     const today = dateKeyFor(new Date());
     const weekKey = dateKeyFor(startOfWeek(new Date()));
     // On the first visit of a week, last week's recap replaces yesterday's, since it covers more.
-    const weekly = localStorage.getItem("lastWeekRecap") !== weekKey ? weeklyRecapText(studyLog, allSpots, new Date()) : "";
+    const weekly = localStorage.getItem("lastWeekRecap") !== weekKey ? weeklyRecapText(studyLog, allSpots, new Date(), studyGoalHours) : "";
     const recap = weekly || (localStorage.getItem("lastRecapDay") !== today ? dailyRecap(studyLog, allSpots, new Date()) : "");
     if (recap) setTimeout(() => showToast(recap), 1200);
+    // Once a month at most, and never on top of a recap, a reminder to back up.
+    const hasData = studyLog.length > 0 || Object.keys(spotNotes).length > 0 || favoriteIds.length > 0;
+    if (!recap && backupNudgeDue(Number(localStorage.getItem("lastBackup")) || 0, Number(localStorage.getItem("lastBackupNudge")) || 0, Date.now(), hasData)) {
+      localStorage.setItem("lastBackupNudge", String(Date.now()));
+      setTimeout(() => showToast("It's been a while since your last backup. A backup keeps your notes and study time safe.", () => {
+        document.getElementById("settings").open = true;
+        document.getElementById("settings-backup").scrollIntoView({ block: "start" });
+        document.getElementById("save-backup-file").focus({ preventScroll: true });
+      }, "Back up"), 1200);
+    }
     localStorage.setItem("lastRecapDay", today);
     localStorage.setItem("lastWeekRecap", weekKey);
   } catch { /* storage unavailable: skip the recap */ }
