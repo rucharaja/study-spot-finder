@@ -396,6 +396,9 @@
   .stale-hours { margin: 4px 0 0; color: var(--closed); font-size: .78rem; font-weight: 600; }
   .exam-note { margin: 0; color: var(--accent); font-size: .85rem; font-weight: 700; }
   .exam-note.exam-soon { padding: 6px 10px; border-radius: 10px; border-left: 4px solid var(--illini-orange); background: var(--illini-navy); color: #ffffff; }
+  .rating-inline { color: var(--illini-orange); letter-spacing: 1px; }
+  .popup-note { display: inline-block; max-width: 220px; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+  .note-count.near-limit { color: var(--some); font-weight: 700; }
   .rating-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0; margin: 8px 0 4px; }
   .rating-label { margin-right: 6px; color: var(--muted); font-size: .85rem; font-weight: 600; white-space: nowrap; }
   button.rating-star { min-width: 36px; min-height: 40px; padding: 0; border: 0; background: none; color: var(--border); font-size: 1.4rem; line-height: 1; cursor: pointer; }
@@ -429,7 +432,8 @@
   .session-progress { flex: 1 1 100%; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, .25); overflow: hidden; }
   .session-progress span { display: block; height: 100%; width: 0; background: var(--illini-orange); transition: width 1s linear; }
   button.share-week { position: sticky; left: 0; margin: 6px 8px 0; }
-  .card-note { display: block; margin-top: 2px; color: var(--muted); font-size: .78rem; font-style: italic; }
+  /* Notes can hold a pasted link or other long unbroken text, so they may break anywhere rather than widen the page. */
+  .card-note { display: block; margin-top: 2px; color: var(--muted); font-size: .78rem; font-style: italic; overflow-wrap: anywhere; }
   .spot-stats { margin: 4px 0 0; color: var(--accent); font-size: .8rem; font-weight: 600; }
   button.empty-now-spot { min-height: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
   button.week-spot { min-height: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; text-decoration: underline; text-underline-offset: 2px; }
@@ -439,11 +443,11 @@
     border: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 1.3rem; line-height: 1; }
   .search input::-webkit-search-cancel-button { display: none; }
   .food-latest { margin: 0; color: var(--accent); font-size: .85rem; font-weight: 600; }
-  .food-note-line { display: block; margin-top: 2px; color: var(--accent); font-size: .78rem; }
+  .food-note-line { display: block; margin-top: 2px; color: var(--accent); font-size: .78rem; overflow-wrap: anywhere; }
   .recent-sessions { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 2px; font-size: .85rem; }
   /* Rows wrap, so the buttons drop below the text on a small phone instead of squeezing it to one word a line. */
   .recent-sessions li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px; padding: 4px 0; }
-  .recent-sessions li > span:first-child { flex: 1 1 12em; min-width: 0; }
+  .recent-sessions li > span:first-child { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; }
   .recent-sessions button.clear-reports { margin-top: 0; flex: none; }
   /* The distance gets its own line under the status, so a long one can't push the card (and page) wider. */
   .spot-distance { flex: 1 1 100%; color: var(--muted); font-size: .8rem; }
@@ -845,6 +849,10 @@
     <div class="setting" id="notes-setting" hidden>
       <span class="offer-filter-label">My notes</span>
       <ul class="recent-sessions" id="notes-list"></ul>
+    </div>
+    <div class="setting" id="ratings-setting" hidden>
+      <span class="offer-filter-label">My ratings</span>
+      <ul class="recent-sessions" id="ratings-list"></ul>
     </div>
     <div class="setting" id="settings-exams">
       <span class="offer-filter-label">My exams</span>
@@ -4052,14 +4060,22 @@
   // least another hour count. Emptiest report first, then favorites, then nearest (when known), then open longest.
   // raining puts the nearest spot first (after emptiness), since a short walk matters more in the rain.
   // Your star ratings break ties after favorites, so a spot you like wins over an equal one you haven't rated.
-  function pickSpotForMe(spots, now, reports, favoriteIds = [], here = null, raining = false, ratings = {}) {
+  // With history, a spot with no fresh report ranks by how it usually is at this time: usually empty beats unknown,
+  // but a fresh report of the same level still wins.
+  function pickSpotForMe(spots, now, reports, favoriteIds = [], here = null, raining = false, ratings = {}, history = []) {
+    const usualRank = { empty: 1.5, some: 1.75, packed: 2.5 };
+    const levelRank = (spot) => {
+      const level = recentLevel(spot, now, reports);
+      if (level !== "unknown") return busynessRank[level];
+      return usualRank[usualLevelNow(spot.id, history, now)] ?? busynessRank.unknown;
+    };
     const scored = spots
       .filter((spot) => minutesUntilClose(spot, now) >= CLOSING_SOON_MINUTES)
       .map((spot) => ({
         spot,
         ranks: raining && here
-          ? [busynessRank[recentLevel(spot, now, reports)], distanceMiles(here, spot.location), favoriteIds.includes(spot.id) ? 0 : 1, -(ratings[spot.id] ?? 0), -minutesUntilClose(spot, now)]
-          : [busynessRank[recentLevel(spot, now, reports)], favoriteIds.includes(spot.id) ? 0 : 1, -(ratings[spot.id] ?? 0),
+          ? [levelRank(spot), distanceMiles(here, spot.location), favoriteIds.includes(spot.id) ? 0 : 1, -(ratings[spot.id] ?? 0), -minutesUntilClose(spot, now)]
+          : [levelRank(spot), favoriteIds.includes(spot.id) ? 0 : 1, -(ratings[spot.id] ?? 0),
             here ? distanceMiles(here, spot.location) : 0, -minutesUntilClose(spot, now)],
       }));
     if (scored.length === 0) return null;
@@ -4070,7 +4086,8 @@
     const { spot } = scored[0];
     const level = recentLevel(spot, now, reports);
     const reasons = [
-      level === "unknown" ? null : `${pickLevelWords[level]} ${describeAge(emptiestRecentReport(spot, now, reports).report.time, now.getTime())}`,
+      level === "unknown" ? (usualLevelNow(spot.id, history, now) === "empty" ? "usually quiet at this time" : null)
+        : `${pickLevelWords[level]} ${describeAge(emptiestRecentReport(spot, now, reports).report.time, now.getTime())}`,
       openStatus(spot, now).text.toLowerCase(),
       favoriteIds.includes(spot.id) ? "one of your favorites" : null,
       ratings[spot.id] >= 4 ? `you rated it ${ratings[spot.id]} stars` : null,
@@ -5225,6 +5242,30 @@
     return exams.map((exam) => (exam.name === name && exam.date === oldDate ? { ...exam, date: newDate } : exam)).sort((a, b) => a.date.localeCompare(b.date));
   }
 
+  // Spots you've rated, best first, then by name: [{ spot, stars }].
+  function ratingsListing(ratings, spots) {
+    return Object.entries(ratings).map(([spotId, stars]) => ({ spot: spots.find((spot) => spot.id === spotId), stars }))
+      .filter(({ spot }) => spot).sort((a, b) => b.stars - a.stars || a.spot.name.localeCompare(b.spot.name));
+  }
+
+  // "feels like 28°F" when the wind or humidity makes it feel at least 3 degrees different, or "".
+  function feelsLikeText(current) {
+    const actual = current?.temperature_2m;
+    const feels = current?.apparent_temperature;
+    if (!Number.isFinite(actual) || !Number.isFinite(feels) || Math.abs(feels - actual) < 3) return "";
+    return `feels like ${displayUnits.kilometers ? `${Math.round((feels - 32) * 5 / 9)}°C` : `${Math.round(feels)}°F`}`;
+  }
+
+  // True once a note is within 10% of the length limit, so the counter can warn.
+  function noteNearLimit(text) {
+    return (text ?? "").length >= NOTE_LIMIT * 0.9;
+  }
+
+  // Spots for a picker menu: your favorites first (in list order), then the rest.
+  function favoritesFirst(spots, favoriteIds) {
+    return [...spots.filter((spot) => favoriteIds.includes(spot.id)), ...spots.filter((spot) => !favoriteIds.includes(spot.id))];
+  }
+
   // Food places that are closed now but open within the next `within` minutes, soonest first: [{ place, minutes }].
   function foodOpeningSoon(places, now, within = 60) {
     const minutesNow = now.getHours() * 60 + now.getMinutes();
@@ -5823,7 +5864,7 @@
     const { spots: candidates, fitsUsual } = pickCandidates(spotsMatchingNow(now), now, usualMinutes);
     // Once every candidate has been offered, a new round starts.
     if (candidates.every((spot) => pickedSpotIds.includes(spot.id))) pickedSpotIds = [];
-    const pick = pickSpotForMe(spotsForAnotherPick(candidates, pickedSpotIds), now, reports, favoriteIds, lastKnownLocation, wet, spotRatings);
+    const pick = pickSpotForMe(spotsForAnotherPick(candidates, pickedSpotIds), now, reports, favoriteIds, lastKnownLocation, wet, spotRatings, reportHistory);
     if (!pick) {
       const filtered = searchText.trim() || selectedOfferIds.length || selectedCategoryId !== "all";
       showToast(filtered ? "No matching spot is open for another hour. Try clearing the search or filters." : "No spot is open for another hour. Try the time picker in Filters to plan ahead.");
@@ -5986,7 +6027,7 @@
       <div class="notes"><label for="note-${spot.id}">My notes (only on this device)</label>
         <textarea id="note-${spot.id}" data-note-spot="${spot.id}" rows="2" maxlength="${NOTE_LIMIT}"
           placeholder="Like: outlets by the east windows">${escapeHtml(spotNotes[spot.id] ?? "")}</textarea>
-        <span class="note-count" aria-live="polite">${noteCountText(spotNotes[spot.id] ?? "")}</span>
+        <span class="note-count${noteNearLimit(spotNotes[spot.id]) ? " near-limit" : ""}" aria-live="polite">${noteCountText(spotNotes[spot.id] ?? "")}</span>
         <div class="area-choices note-tags" role="group" aria-label="Add to my notes">${noteTags.map((tag) =>
           `<button class="area" data-action="note-tag" data-spot="${spot.id}" data-tag="${tag}" aria-pressed="${noteHasTag(spotNotes[spot.id], tag)}">${tag}</button>`).join("")}</div>
         <button class="clear-reports" data-action="clear-note" data-spot="${spot.id}">Clear this note</button></div>`;
@@ -6282,6 +6323,11 @@
   });
   document.getElementById("settings").addEventListener("toggle", () => {
     document.getElementById("daily-tip").textContent = `Tip of the day: ${tipOfTheDay(new Date())}`;
+    const rated = ratingsListing(spotRatings, allSpots);
+    document.getElementById("ratings-setting").hidden = rated.length === 0;
+    document.getElementById("ratings-list").innerHTML = rated.map(({ spot, stars }) =>
+      `<li><span><span class="rating-inline" aria-hidden="true">${"★".repeat(stars)}</span><span class="visually-hidden">${stars} stars, </span> ${escapeHtml(spot.name)}${(spot.campus ?? "uiuc") !== selectedCampus ? ` (${escapeHtml(campuses[spot.campus ?? "uiuc"].split(" (")[0])})` : ""}</span>
+        <button class="clear-reports" data-open-rated="${spot.id}" aria-label="Open ${escapeHtml(spot.name)}">Open</button></li>`).join("");
     const listing = notesListing(spotNotes, allSpots);
     document.getElementById("notes-setting").hidden = listing.length === 0;
     document.getElementById("notes-list").innerHTML = listing.map(({ spot, preview }) =>
@@ -6349,6 +6395,12 @@
     autoNextSession = event.target.checked;
     writeSetting("autoNext", autoNextSession ? "on" : "");
     showToast(autoNextSession ? "After a break, the next session starts on its own." : "After a break, the app will ask first.");
+  });
+  document.getElementById("ratings-list").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-open-rated]");
+    if (!button) return;
+    document.getElementById("settings").open = false;
+    goToSpot(button.dataset.openRated);
   });
   document.getElementById("notes-list").addEventListener("click", (event) => {
     const button = event.target.closest("[data-open-note]");
@@ -6456,7 +6508,7 @@
     const { days, rows } = weekTable(withoutHidden(currentSpots(), hiddenSpotIds), campusNow());
     box.innerHTML = `<p class="week-scroll-note">Swipe the table sideways for more days.</p><table class="week-table"><caption class="visually-hidden">Hours for the next 7 days</caption>
       <thead><tr><th scope="col">Spot</th>${days.map((day, index) => `<th scope="col"${index === 0 ? ' class="wk-today"' : ""}>${day}</th>`).join("")}</tr></thead>
-      <tbody>${rows.map(({ spot, cells }) => `<tr><th scope="row"><button class="week-spot" data-focus-spot="${spot.id}">${escapeHtml(spot.name)}</button></th>${cells
+      <tbody>${rows.map(({ spot, cells }) => `<tr><th scope="row"><button class="week-spot" data-focus-spot="${spot.id}">${favoriteIds.includes(spot.id) ? `<span aria-label="Favorite: ">★ </span>` : ""}${escapeHtml(spot.name)}</button></th>${cells
         .map(({ text, state }, index) => `<td class="wk-${state}${index === 0 ? " wk-today" : ""}">${text}</td>`).join("")}</tr>`).join("")}</tbody></table>
       <button class="clear-reports share-week" data-share-week>Share this table</button>
       <button class="clear-reports share-week" data-print-week>Print this table</button>
@@ -6764,9 +6816,15 @@
       showToast(`I'll remind you at ${formatTime(at.getHours() * 60 + at.getMinutes())}. Keep this page open.`);
     } else if (button.dataset.action === "rate") {
       const spot = allSpots.find((studySpot) => studySpot.id === button.dataset.spot);
+      const ratingsBefore = spotRatings;
       spotRatings = setRating(spotRatings, spot.id, Number(button.dataset.stars));
       saveRatings();
-      showToast(spotRatings[spot.id] ? `You rated ${spot.name} ${spotRatings[spot.id]} ${spotRatings[spot.id] === 1 ? "star" : "stars"}.` : `Cleared your rating of ${spot.name}.`);
+      showToast(spotRatings[spot.id] ? `You rated ${spot.name} ${spotRatings[spot.id]} ${spotRatings[spot.id] === 1 ? "star" : "stars"}.` : `Cleared your rating of ${spot.name}.`, () => {
+        spotRatings = ratingsBefore;
+        saveRatings();
+        render();
+        showToast("Rating put back");
+      });
     } else if (button.dataset.action === "clear-note") {
       const box = document.getElementById(`note-${button.dataset.spot}`);
       if (!box || !box.value.trim()) {
@@ -6923,7 +6981,8 @@
     const nowTemperature = cached?.current?.temperature_2m;
     const high = highLow && Math.max(highLow.high, Number.isFinite(nowTemperature) ? nowTemperature : -Infinity);
     const low = highLow && Math.min(highLow.low, Number.isFinite(nowTemperature) ? nowTemperature : Infinity);
-    const highLowLine = highLow && weather ? ` · high ${degrees(high)}, low ${degrees(low)}` : "";
+    const feels = !viewTime && weather ? feelsLikeText(cached?.current) : "";
+    const highLowLine = `${feels ? `, ${feels}` : ""}${highLow && weather ? ` · high ${degrees(high)}, low ${degrees(low)}` : ""}`;
     const wetAhead = showWeather && !viewTime ? wetHourAhead(cached?.hourly, moment.getTime()) : null;
     const wetWords = { rain: "Rain", snow: "Snow", storm: "Storms" };
     const wetClock = wetAhead ? campusClock(campus, new Date(wetAhead.timeMs)) : null;
@@ -6934,7 +6993,7 @@
     weatherCache[campus] = { ...cached, time: Date.now() };
     const [latitude, longitude] = campusCenter(allSpots, campus);
     fetch(`https://api.open-meteo.com/v1/forecast?latitude=${latitude.toFixed(3)}&longitude=${longitude.toFixed(3)}`
-      + "&current=temperature_2m,weather_code&hourly=temperature_2m,weather_code,precipitation_probability"
+      + "&current=temperature_2m,weather_code,apparent_temperature&hourly=temperature_2m,weather_code,precipitation_probability"
       + "&temperature_unit=fahrenheit&timezone=UTC&forecast_days=16")
       .then((response) => (response.ok ? response.json() : null))
       .then((reply) => {
@@ -7011,8 +7070,8 @@
   function renderFoodFrom() {
     const select = document.getElementById("food-from");
     if (!currentSpots().some((spot) => spot.id === foodFromSpotId)) foodFromSpotId = "";
-    select.innerHTML = `<option value="">you</option>${currentSpots().map((spot) =>
-      `<option value="${spot.id}"${spot.id === foodFromSpotId ? " selected" : ""}>${escapeHtml(spot.name)}</option>`).join("")}`;
+    select.innerHTML = `<option value="">you</option>${favoritesFirst(currentSpots(), favoriteIds).map((spot) =>
+      `<option value="${spot.id}"${spot.id === foodFromSpotId ? " selected" : ""}>${favoriteIds.includes(spot.id) ? "★ " : ""}${escapeHtml(spot.name)}</option>`).join("")}`;
   }
   let lastKnownLocation = null;
   let showAllFood = false;
@@ -7132,7 +7191,8 @@
       }
       pin
         .setIcon(pinIcon(`${spot.type}${status.isOpen === false ? " is-closed" : ` ring-${recentLevel(spot, now, visibleReports())}`}`))
-        .setPopupContent(`<strong>${spot.name}</strong><br>${status.text}<br>${walkLink(spot.name, spot.location, "popup-walk", mapsApp)}${
+        .setPopupContent(`<strong>${spot.name}</strong>${spotRatings[spot.id] ? ` <span class="rating-inline" aria-label="You rated it ${spotRatings[spot.id]} stars">${"★".repeat(spotRatings[spot.id])}</span>` : ""}<br>${status.text}<br>${
+          noteSnippet(spotNotes[spot.id]) ? `<span class="popup-note">Your note: ${escapeHtml(noteSnippet(spotNotes[spot.id]))}</span><br>` : ""}${walkLink(spot.name, spot.location, "popup-walk", mapsApp)}${
           status.isOpen === true && !viewTime ? `<span class="popup-levels">${Object.entries(busynessLabels).map(([level, label]) =>
             `<button class="here-level ${level}" data-popup-level="${level}" data-spot="${spot.id}">${label}</button>`).join("")}</span>` : ""}
           <button class="clear-reports popup-details" data-popup-details="${spot.id}">Details</button>`);
@@ -7148,8 +7208,8 @@
   function renderImAt() {
     const select = document.getElementById("im-at");
     const atSpot = currentSpots().find((spot) => lastKnownLocation && spot.location === lastKnownLocation);
-    select.innerHTML = `<option value="">${lastKnownLocation && !atSpot ? "my shared location" : "choose a spot"}</option>${currentSpots().map((spot) =>
-      `<option value="${spot.id}"${spot === atSpot ? " selected" : ""}>${escapeHtml(spot.name)}</option>`).join("")}`;
+    select.innerHTML = `<option value="">${lastKnownLocation && !atSpot ? "my shared location" : "choose a spot"}</option>${favoritesFirst(currentSpots(), favoriteIds).map((spot) =>
+      `<option value="${spot.id}"${spot === atSpot ? " selected" : ""}>${favoriteIds.includes(spot.id) ? "★ " : ""}${escapeHtml(spot.name)}</option>`).join("")}`;
   }
   document.getElementById("im-at").addEventListener("change", (event) => {
     const spot = allSpots.find((place) => place.id === event.target.value);
@@ -7570,7 +7630,10 @@
     if (!key) return;
     foodNotes = updateNotes(foodNotes, key, event.target.value);
     const counter = event.target.parentElement.querySelector(".note-count");
-    if (counter) counter.textContent = noteCountText(event.target.value);
+    if (counter) {
+      counter.textContent = noteCountText(event.target.value);
+      counter.classList.toggle("near-limit", noteNearLimit(event.target.value));
+    }
     try { localStorage.setItem("foodNotes", JSON.stringify(foodNotes)); } catch { /* storage unavailable: keep in memory */ }
   });
 
@@ -7583,7 +7646,10 @@
     else spotNotes = Object.fromEntries(Object.entries(spotNotes).filter(([id]) => id !== spotId));
     saveNotes(spotNotes);
     const counter = event.target.parentElement.querySelector(".note-count");
-    if (counter) counter.textContent = noteCountText(event.target.value);
+    if (counter) {
+      counter.textContent = noteCountText(event.target.value);
+      counter.classList.toggle("near-limit", noteNearLimit(event.target.value));
+    }
   });
 
   // 7 and 8. Display settings, remembered in this browser.
@@ -8323,7 +8389,12 @@
     notify("Study session done", `Your session at ${spot.name} is done. Time for a short break.`);
     const today = minutesToday(studyLog, new Date());
     const dailyDone = dailyGoalMinutes && today >= dailyGoalMinutes && today - (studyLog.at(-1)?.minutes ?? 0) < dailyGoalMinutes ? " Daily goal done!" : "";
-    showToast(cheer ? `Study session done. ${cheer} Time for a short break.` : `Study session done${today ? ` (${formatDuration(today)} today)` : ""}.${dailyDone} Time for a short break.`);
+    // A spot you haven't rated yet gets a "Rate it" button, which opens its stars.
+    const rateIt = spotRatings[spot.id] ? null : () => {
+      goToSpot(spot.id);
+      setTimeout(() => document.querySelector(`.spot.expanded .rating-star`)?.focus({ preventScroll: true }), 300);
+    };
+    showToast(cheer ? `Study session done. ${cheer} Time for a short break.` : `Study session done${today ? ` (${formatDuration(today)} today)` : ""}.${dailyDone} Time for a short break.`, rateIt, "Rate it");
     // Only ask about a spot that's still open, since a report means "right now".
     setSessionPrompt({ kind: openStatus(spot, campusClock(spot.campus)).isOpen !== false ? "checkin" : "break", spotId: spot.id });
   }
@@ -8623,7 +8694,7 @@
   // Keyboard shortcuts: "/" searches, f, m, and w open Food, Map, and this week's hours, "?" lists them all, and Escape
   // closes an open spot or leaves the search box.
   const shortcutList = [["/", "Search spots"], ["f", "Open or close Food"], ["m", "Open or close the map"],
-    ["w", "This week's hours for every spot"], ["p", "Pick a spot for me"], ["s", "Open Settings"], ["e", "Add an exam"], ["c", "Show or hide closed spots"], ["t", "Start a 25-minute timer at the open spot"], ["1–4", "All, then each kind of place"], ["a", "Study again (your last session)"], ["n", "Write a note on the open spot"], ["Enter", "In the search box, open the top spot"], ["↑ ↓", "Move between spots (once one is selected)"], ["?", "Show this list"], ["Esc", "Close an open spot, or leave a text box"]];
+    ["w", "This week's hours for every spot"], ["p", "Pick a spot for me"], ["s", "Open Settings"], ["e", "Add an exam"], ["c", "Show or hide closed spots"], ["t", "Start a 25-minute timer at the open spot"], ["r", "Rate the open spot"], ["1–4", "All, then each kind of place"], ["a", "Study again (your last session)"], ["n", "Write a note on the open spot"], ["Enter", "In the search box, open the top spot"], ["↑ ↓", "Move between spots (once one is selected)"], ["?", "Show this list"], ["Esc", "Close an open spot, or leave a text box"]];
   function showShortcuts() {
     document.getElementById("shortcut-list").innerHTML = shortcutList.map(([key, action]) => `<dt><kbd>${escapeHtml(key)}</kbd></dt><dd>${action}</dd>`).join("");
     const dialog = document.getElementById("shortcuts");
@@ -8682,6 +8753,10 @@
         if (box) { box.focus(); box.scrollIntoView({ block: "center" }); } else showToast("Open a spot first, then press n to write a note.");
       },
       c: () => document.querySelector('#spot-list [data-action="toggle-closed"]')?.click(),
+      r: () => {
+        const star = document.querySelector(".spot.expanded .rating-star");
+        if (star) { star.focus(); star.scrollIntoView({ block: "center" }); } else showToast("Open a spot first, then press r to rate it.");
+      },
       t: () => {
         const start = document.querySelector('.spot.expanded [data-action="start-session"][data-minutes="25"]');
         if (start) start.click();
