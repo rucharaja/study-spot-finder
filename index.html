@@ -754,6 +754,8 @@
       <p class="study-summary" id="study-summary"></p>
       <p class="study-summary study-records" id="study-records" hidden></p>
       <p class="study-summary study-tasks" id="study-tasks" hidden></p>
+      <p class="study-summary study-tasks" id="study-pattern" hidden></p>
+      <button class="offer" id="share-week" hidden>Share my week</button>
       <p class="study-summary report-count" id="report-count" hidden></p>
       <div class="study-chart" id="study-chart" hidden></div>
       <div class="study-calendar" id="study-calendar" hidden></div>
@@ -4419,9 +4421,10 @@
   }
 
   // Exams you've added: a name (up to 40 letters) and a date ("YYYY-MM-DD"), soonest first; bad entries are skipped.
-  function addExam(exams, name, date) {
+  // With todayKey, a date before today is refused too.
+  function addExam(exams, name, date, todayKey = "") {
     const cleanName = (name ?? "").trim().slice(0, 40);
-    if (!cleanName || !/^\d{4}-\d{2}-\d{2}$/.test(date ?? "")) return null;
+    if (!cleanName || !/^\d{4}-\d{2}-\d{2}$/.test(date ?? "") || date < todayKey) return null;
     return [...exams, { name: cleanName, date }].sort((a, b) => a.date.localeCompare(b.date));
   }
   // "CS 124 final in 12 days (Fri, Dec 11)" for the next exam today or later, or "" when there isn't one.
@@ -4593,6 +4596,80 @@
     const [year, month, day] = dateKey.split("-").map(Number);
     const days = Math.round((new Date(year, month - 1, day) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
     return days <= 0 ? "Today" : days === 1 ? "Tomorrow" : `In ${days} days`;
+  }
+
+  // Average study session, in whole minutes, or 0 with none.
+  function averageSessionMinutes(log) {
+    return log.length ? Math.round(log.reduce((total, entry) => total + entry.minutes, 0) / log.length) : 0;
+  }
+
+  // The most days in a row you've ever studied.
+  function longestStreak(log) {
+    const days = [...new Set(log.map((entry) => dateKeyFor(new Date(entry.endTime))))].sort();
+    let best = 0;
+    let run = 0;
+    let previous = null;
+    for (const key of days) {
+      const [year, month, day] = key.split("-").map(Number);
+      const date = new Date(year, month - 1, day);
+      run = previous && dateKeyFor(daysLater(previous, 1)) === key ? run + 1 : 1;
+      best = Math.max(best, run);
+      previous = date;
+    }
+    return best;
+  }
+
+  // When you tend to study, from at least 5 sessions: "You study most on Tuesdays, usually in the evening.", or "".
+  function studyPatternText(log) {
+    if (log.length < 5) return "";
+    const byDay = Array(7).fill(0);
+    const byPart = { morning: 0, afternoon: 0, evening: 0, "late night": 0 };
+    for (const entry of log) {
+      const start = new Date(entry.endTime - entry.minutes * 60000);
+      byDay[start.getDay()] += entry.minutes;
+      const hour = start.getHours();
+      byPart[hour >= 5 && hour < 12 ? "morning" : hour >= 12 && hour < 17 ? "afternoon" : hour >= 17 && hour < 22 ? "evening" : "late night"] += entry.minutes;
+    }
+    const dayIndex = byDay.indexOf(Math.max(...byDay));
+    const [part] = Object.entries(byPart).sort((a, b) => b[1] - a[1])[0];
+    const fullDays = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
+    return `You study most on ${fullDays[dayIndex]}, usually ${part === "late night" ? "late at night" : `in the ${part}`}.`;
+  }
+
+  // A message sharing your last 7 days of study, or "" when there's nothing to share.
+  function weekShareText(log, spots, now) {
+    const weekAgo = now.getTime() - 7 * 24 * 60 * 60000;
+    const recent = log.filter((entry) => entry.endTime > weekAgo && entry.endTime <= now.getTime());
+    if (!recent.length) return "";
+    const bySpot = {};
+    for (const entry of recent) bySpot[entry.spotId] = (bySpot[entry.spotId] ?? 0) + entry.minutes;
+    const [topId] = Object.entries(bySpot).sort((a, b) => b[1] - a[1])[0];
+    const total = recent.reduce((sum, entry) => sum + entry.minutes, 0);
+    const streak = studyStreak(log, now);
+    return `This week I studied ${formatDuration(total)}, mostly at ${spots.find((spot) => spot.id === topId)?.name ?? "a study spot"}${streak >= 2 ? `, with a ${streak}-day streak` : ""}. Found my spots with Study Spot Finder.`;
+  }
+
+  // Chips for "Working on": recent tasks, then upcoming exams (in the next 3 weeks) not already listed, up to limit.
+  function taskSuggestions(log, exams, now, limit = 4) {
+    const todayKey = dateKeyFor(now);
+    const soonKey = dateKeyFor(daysLater(now, 21));
+    const tasks = recentTasks(log);
+    const seen = new Set(tasks.map((task) => task.toLowerCase()));
+    for (const exam of [...exams].sort((a, b) => a.date.localeCompare(b.date))) {
+      if (exam.date < todayKey || exam.date > soonKey || seen.has(exam.name.toLowerCase())) continue;
+      seen.add(exam.name.toLowerCase());
+      tasks.push(exam.name);
+    }
+    return tasks.slice(0, limit);
+  }
+
+  // How much to study each remaining day (through Sunday) to reach the weekly goal: "About 45 min a day to reach it.", or "".
+  function goalPaceText(log, now, goalHours) {
+    const progress = goalProgress(log, now, goalHours);
+    if (!progress || progress.percent >= 100) return "";
+    const daysLeft = 7 - ((now.getDay() + 6) % 7);
+    const perDay = Math.ceil((goalHours * 60 - progress.minutes) / daysLeft / 5) * 5;
+    return daysLeft === 1 ? `${formatDuration(perDay)} more today to reach it.` : `About ${formatDuration(perDay)} a day to reach it by Sunday.`;
   }
 
   // Food places that are closed now but open within the next `within` minutes, soonest first: [{ place, minutes }].
@@ -4978,6 +5055,7 @@
   let showHiddenSpots = false;
   let foodFavoriteKeys = loadList("foodFavorites", (saved) => cleanFoodFavorites(saved, foodPlaces));
   let studyLog = loadList("studyLog", (saved) => cleanStudyLog(saved, allSpots));
+  let exams = loadList("exams", (saved) => saved.filter((exam) => exam && typeof exam.name === "string" && /^\d{4}-\d{2}-\d{2}$/.test(exam.date ?? "")));
   // What the session banner asks after a timer ends: "checkin" (how busy is it?), "break" (take one?), or "again"
   // (study more?), with the spot it's about. Null while a timer runs or nothing is asked.
   let sessionPrompt = null;
@@ -5043,7 +5121,11 @@
     const month = monthMinutes(studyLog, now);
     const records = document.getElementById("study-records");
     records.hidden = !best;
-    records.textContent = best ? `${month ? `This month: ${formatDuration(month)}. ` : ""}Your best day: ${dayNames[best.date.getDay()]}, ${monthNames[best.date.getMonth()]} ${best.date.getDate()} (${formatDuration(best.minutes)}).` : "";
+    records.textContent = best ? `${month ? `This month: ${formatDuration(month)}. ` : ""}Your best day: ${dayNames[best.date.getDay()]}, ${monthNames[best.date.getMonth()]} ${best.date.getDate()} (${formatDuration(best.minutes)}). Average session: ${formatDuration(averageSessionMinutes(studyLog))}.${longestStreak(studyLog) >= 2 ? ` Longest streak: ${longestStreak(studyLog)} days.` : ""}` : "";
+    const pattern = studyPatternText(studyLog);
+    document.getElementById("study-pattern").hidden = !pattern;
+    document.getElementById("study-pattern").textContent = pattern;
+    document.getElementById("share-week").hidden = !weekShareText(studyLog, allSpots, now);
     const byTask = minutesByTask(studyLog, now);
     const tasksLine = document.getElementById("study-tasks");
     tasksLine.hidden = byTask.length === 0;
@@ -5079,7 +5161,8 @@
     box.querySelector(".goal-bar").setAttribute("aria-valuenow", String(progress.percent));
     box.querySelector(".goal-bar span").style.width = `${progress.percent}%`;
     box.classList.toggle("reached", progress.percent >= 100);
-    document.getElementById("goal-text").textContent = progress.text;
+    const pace = goalPaceText(studyLog, now, studyGoalHours);
+    document.getElementById("goal-text").textContent = `${progress.text}${pace ? ` ${pace}` : ""}`;
   }
 
   function renderTodayNotes(now) {
@@ -5363,7 +5446,7 @@
         ${reportsFor(spot, reports).length ? `<button class="clear-reports" data-spot="${spot.id}" data-action="clear-reports">Clear my reports</button>` : ""}
         <label class="session-task-label">Working on (optional)
           <input type="text" class="session-task" id="session-task-${spot.id}" maxlength="${TASK_LIMIT}" placeholder="Like: CS 124 homework" autocomplete="off"></label>
-        ${recentTasks(studyLog).length ? `<div class="area-choices task-chips" role="group" aria-label="Recent tasks">${recentTasks(studyLog).map((task) =>
+        ${taskSuggestions(studyLog, exams, new Date()).length ? `<div class="area-choices task-chips" role="group" aria-label="Recent tasks and upcoming exams">${taskSuggestions(studyLog, exams, new Date()).map((task) =>
           `<button class="area" data-action="use-task" data-spot="${spot.id}" data-task="${escapeHtml(task)}" aria-pressed="false">${escapeHtml(task)}</button>`).join("")}</div>` : ""}
         <div class="session-choices">
           <button class="share-spot" data-spot="${spot.id}" data-action="start-session" data-minutes="25">Study here 25 min</button>
@@ -5476,7 +5559,6 @@
     });
   }
 
-  let exams = loadList("exams", (saved) => saved.filter((exam) => exam && typeof exam.name === "string" && /^\d{4}-\d{2}-\d{2}$/.test(exam.date ?? "")));
   function renderExams() {
     const now = new Date();
     const text = nextExamText(exams, now);
@@ -5490,8 +5572,12 @@
         <button class="clear-reports" data-remove-exam="${escapeHtml(exam.name)}|${exam.date}">Remove</button></span></li>`).join("");
   }
   document.getElementById("add-exam").addEventListener("click", () => {
-    const added = addExam(exams, document.getElementById("exam-name").value, document.getElementById("exam-date").value);
-    document.getElementById("exam-error").hidden = Boolean(added);
+    const dateValue = document.getElementById("exam-date").value;
+    const todayKey = dateKeyFor(new Date());
+    const added = addExam(exams, document.getElementById("exam-name").value, dateValue, todayKey);
+    const examError = document.getElementById("exam-error");
+    examError.hidden = Boolean(added);
+    examError.textContent = dateValue && dateValue < todayKey ? "That date has passed. Pick today or a later date." : "Add a name and a date.";
     if (!added) return;
     exams = added;
     saveList("exams", exams);
@@ -5500,6 +5586,7 @@
     renderExams();
     showToast("Exam added. The countdown is at the top of the page.");
   });
+  document.getElementById("share-week").addEventListener("click", () => shareText(weekShareText(studyLog, allSpots, new Date())));
   document.getElementById("exam-list").addEventListener("click", (event) => {
     const calendarButton = event.target.closest("[data-exam-calendar]");
     if (calendarButton) {
@@ -7425,7 +7512,7 @@
   // Keyboard shortcuts: "/" searches, f, m, and w open Food, Map, and this week's hours, "?" lists them all, and Escape
   // closes an open spot or leaves the search box.
   const shortcutList = [["/", "Search spots"], ["f", "Open or close Food"], ["m", "Open or close the map"],
-    ["w", "This week's hours for every spot"], ["p", "Pick a spot for me"], ["↑ ↓", "Move between spots (once one is selected)"], ["?", "Show this list"], ["Esc", "Close an open spot, or leave a text box"]];
+    ["w", "This week's hours for every spot"], ["p", "Pick a spot for me"], ["s", "Open Settings"], ["Enter", "In the search box, open the top spot"], ["↑ ↓", "Move between spots (once one is selected)"], ["?", "Show this list"], ["Esc", "Close an open spot, or leave a text box"]];
   function showShortcuts() {
     document.getElementById("shortcut-list").innerHTML = shortcutList.map(([key, action]) => `<dt><kbd>${escapeHtml(key)}</kbd></dt><dd>${action}</dd>`).join("");
     const dialog = document.getElementById("shortcuts");
@@ -7471,7 +7558,8 @@
     }
     const actions = { "?": showShortcuts, f: () => document.getElementById("food-toggle").click(),
       m: () => document.getElementById("map-toggle").click(), w: showWeekHours,
-      p: () => document.querySelector('#today-notes [data-action="pick-spot"]')?.click() };
+      p: () => document.querySelector('#today-notes [data-action="pick-spot"]')?.click(),
+      s: () => { const settings = document.getElementById("settings"); settings.open = true; settings.scrollIntoView({ block: "start" }); settings.querySelector("summary").focus(); } };
     if (actions[event.key] && !document.getElementById("shortcuts").open) {
       event.preventDefault();
       actions[event.key]();
@@ -7486,6 +7574,17 @@
     searchBox.focus();
     renderRecentSearches();
     render();
+  });
+  // Enter in the search box opens the first spot in the list, so a quick search needs no extra tap.
+  document.getElementById("spot-search").addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || !searchText.trim()) return;
+    // When only closed spots match, open the closed list first so Enter still lands on one.
+    if (!document.querySelector("#spot-list .card-tap")) document.querySelector('#spot-list [data-action="toggle-closed"][aria-expanded="false"]')?.click();
+    const first = document.querySelector("#spot-list .card-tap");
+    if (!first) return;
+    event.preventDefault();
+    first.click();
+    document.querySelector(`.card-tap[data-spot="${first.dataset.spot}"]`)?.focus();
   });
   document.getElementById("spot-search").addEventListener("input", (event) => {
     document.getElementById("search-clear").hidden = !event.target.value;
