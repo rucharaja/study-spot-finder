@@ -395,6 +395,9 @@
   .stale-hours { margin: 4px 0 0; color: var(--closed); font-size: .78rem; font-weight: 600; }
   .exam-note { margin: 0; color: var(--accent); font-size: .85rem; font-weight: 700; }
   .exam-note.exam-soon { padding: 6px 10px; border-radius: 10px; border-left: 4px solid var(--illini-orange); background: var(--illini-navy); color: #ffffff; }
+  .trend { display: block; font-size: .78rem; font-weight: 600; }
+  .trend.busier { color: var(--packed); }
+  .trend.emptier { color: var(--empty); }
   .special-tag.usual-short-tag { border-color: var(--some); color: var(--some); }
   .special-tag.today-tag { border-color: var(--empty); color: var(--empty); }
   button.study-day { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 2px; width: 100%; min-height: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
@@ -539,6 +542,7 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
   }
+  :root[data-motion="reduce"] *, :root[data-motion="reduce"] *::before, :root[data-motion="reduce"] *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
   .note { max-width: 640px; margin: 0 auto; padding: 0 16px 32px; color: var(--muted); font-size: .8rem; text-align: center; }
   /* High contrast: muted text becomes full-strength, and borders and outlines darken, in light and dark themes. */
   :root[data-contrast="high"] { --muted: var(--text); --border: #4a5568; }
@@ -573,11 +577,11 @@
   <section class="tips whats-new" id="whats-new" aria-labelledby="whats-new-heading" hidden>
     <h2 id="whats-new-heading">What's new</h2>
     <ul>
-      <li>All 18 Big Ten schools, with food, on each school's own clock.</li>
-      <li>This week's hours for every spot (in Filters), and today's timeline in each spot.</li>
-      <li>Sunset and weather under the School menu, and a Dark after sunset theme.</li>
-      <li>Study timer: pause, +5 min, your usual length, and a progress bar.</li>
-      <li>My exams countdown, 24-hour clock, and metric units in Settings.</li>
+      <li>Pick a spot for me has <strong>Another</strong>, and favors spots open for your usual session.</li>
+      <li>Quick note tags (Outlets, Quiet, Good wifi) and a My notes filter for spots and food.</li>
+      <li>Exams: study time per exam, Study for this, and Share.</li>
+      <li>Study time: daily and weekly goals, streaks, a monthly view, and tappable days.</li>
+      <li>Food shows what's opening and closing within the hour, with counts on every list.</li>
     </ul>
     <button class="pick-spot" id="whats-new-done">Got it</button>
   </section>
@@ -763,6 +767,8 @@
     <label class="switch-row"><input type="checkbox" id="show-weather"> Show the weather (asks Open-Meteo, sending only the school's location)</label>
     <label class="switch-row"><input type="checkbox" id="compact-list"> Compact list (name, status, and busyness only)</label>
     <label class="switch-row"><input type="checkbox" id="card-food"> Show the nearest food on each spot</label>
+    <label class="switch-row"><input type="checkbox" id="less-motion"> Less motion (no sliding or smooth scrolling)</label>
+    <label class="switch-row"><input type="checkbox" id="show-exam-note"> Show the exam countdown at the top</label>
     <div class="setting">
       <span class="offer-filter-label" id="maps-label">Walking directions open in</span>
       <div class="offer-choices" role="group" aria-labelledby="maps-label">
@@ -5148,6 +5154,36 @@
     return Boolean(hasData) && nowMs - (lastBackupMs || 0) > month && nowMs - (lastNudgeMs || 0) > month;
   }
 
+  // Whether a spot is getting busier or emptying out, from your two latest reports there within two hours: "busier",
+  // "emptier", or null.
+  function busynessTrend(history, spotId, nowMs, windowMs = 2 * 60 * 60000) {
+    const rank = { empty: 0, some: 1, packed: 2 };
+    const [latest, before] = history.filter((entry) => entry.spotId === spotId && nowMs - entry.time <= windowMs && entry.time <= nowMs)
+      .sort((a, b) => b.time - a.time);
+    if (!latest || !before || rank[latest.level] === rank[before.level]) return null;
+    return rank[latest.level] > rank[before.level] ? "busier" : "emptier";
+  }
+
+  // Your latest reports at one spot, newest first, up to limit.
+  function recentReportsAt(history, spotId, limit = 3) {
+    return history.filter((entry) => entry.spotId === spotId).sort((a, b) => b.time - a.time).slice(0, limit);
+  }
+
+  // A recap of last month for the first visit of a new month, or "" when there was no study.
+  function monthlyRecapText(log, spots, now) {
+    const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const entries = log.filter((entry) => entry.endTime >= lastMonth.getTime() && entry.endTime < thisMonth.getTime());
+    if (!entries.length) return "";
+    const minutes = entries.reduce((total, entry) => total + entry.minutes, 0);
+    const days = new Set(entries.map((entry) => dateKeyFor(new Date(entry.endTime)))).size;
+    const bySpot = {};
+    for (const entry of entries) bySpot[entry.spotId] = (bySpot[entry.spotId] ?? 0) + entry.minutes;
+    const [topId] = Object.entries(bySpot).sort((a, b) => b[1] - a[1])[0];
+    const fullMonths = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    return `${fullMonths[lastMonth.getMonth()]}: ${formatDuration(minutes)} over ${days} ${days === 1 ? "day" : "days"}, mostly at ${spots.find((spot) => spot.id === topId)?.name ?? "a spot"}. New month, fresh start.`;
+  }
+
   // Food places that are closed now but open within the next `within` minutes, soonest first: [{ place, minutes }].
   function foodOpeningSoon(places, now, within = 60) {
     const minutesNow = now.getHours() * 60 + now.getMinutes();
@@ -5543,11 +5579,14 @@
   let lastTask = "";
   let openReminders = loadList("openReminders", (saved) => (Array.isArray(saved)
     ? saved.filter((reminder) => allSpots.some((spot) => spot.id === reminder?.spotId) && Number.isFinite(reminder?.time)) : []));
+  // Less motion: the device's setting, or the switch in Settings.
+  const prefersLessMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.motion === "reduce";
   const readSetting = (key, fallback) => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
   const writeSetting = (key, value) => { try { localStorage.setItem(key, value); } catch { /* storage unavailable: keep in memory */ } };
   let mapsApp = readSetting("mapsApp", "google") === "apple" ? "apple" : "google";
   let autoNextSession = readSetting("autoNext", "") === "on";
   let showCardFood = readSetting("cardFood", "on") !== "off";
+  let showExamNote = readSetting("examNote", "on") !== "off";
   let dailyGoalMinutes = [0, 60, 120, 180, 240].includes(Number(readSetting("dailyGoal", "0"))) ? Number(readSetting("dailyGoal", "0")) : 0;
   let studyGoalHours = [0, 5, 10, 15, 20].includes(Number(readSetting("studyGoal", "0"))) ? Number(readSetting("studyGoal", "0")) : 0;
   let sessionAlerts = readSetting("sessionAlerts", "off") === "on";
@@ -5571,7 +5610,7 @@
     panel.innerHTML = `<h2>Empty now</h2><ul>${emptySpots.map((spot) => {
       const { area, report } = emptiestRecentReport(spot, now, reports);
       const status = openStatus(spot, now);
-      return `<li><button class="empty-now-spot" data-focus-spot="${spot.id}">${spot.name}</button>${area ? ` · ${area.name}` : ""} · reported ${describeAge(report.time)}${status.closingSoon ? ` · ${status.text.toLowerCase()}` : ""}</li>`;
+      return `<li><button class="empty-now-spot" data-focus-spot="${spot.id}">${spot.name}</button>${area ? ` · ${area.name}` : ""} · reported ${describeAge(report.time)}${status.closingSoon ? ` · ${status.text.toLowerCase()}` : ""}${lastKnownLocation ? ` · ${describeDistance(distanceMiles(lastKnownLocation, spot.location))}` : ""}</li>`;
     }).join("")}</ul>`;
   }
 
@@ -5744,7 +5783,7 @@
     expandedSpotId = null;
     render();
     const card = document.querySelector(`.card-tap[data-spot="${pick.spot.id}"]`)?.closest(".spot");
-    card?.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    card?.scrollIntoView({ block: "center", behavior: prefersLessMotion() ? "auto" : "smooth" });
     card?.classList.add("picked");
     setTimeout(() => card?.classList.remove("picked"), 4000);
     pickedSpotIds = [...pickedSpotIds, pick.spot.id];
@@ -5979,7 +6018,13 @@
             aria-pressed="${(area?.id ?? null) === pickedAreaId}">${area?.name ?? "Whole building"}</button>`).join("")}</div>`
       : "";
     const hasHistory = reportHistory.some((entry) => entry.spotId === spot.id);
-    const historyLine = `<p class="history-line">${historyMessage(spot.id, reportHistory)}</p>${hasHistory ? historyGridHtml(spot.id) : ""}`;
+    const myReports = recentReportsAt(reportHistory, spot.id);
+    const myReportsLine = myReports.length ? `<p class="history-line">Your last ${myReports.length === 1 ? "report" : `${myReports.length} reports`} here: ${myReports.map(({ level, time }) => {
+      const at = new Date(time);
+      const day = dateKeyFor(at) === dateKeyFor(new Date()) ? "today" : dayNames[at.getDay()];
+      return `<span class="floor-level ${level}">${busynessLabels[level]}</span> ${day} ${formatTime(at.getHours() * 60 + at.getMinutes())}`;
+    }).join(", ")}</p>` : "";
+    const historyLine = `<p class="history-line">${historyMessage(spot.id, reportHistory)}</p>${myReportsLine}${hasHistory ? historyGridHtml(spot.id) : ""}`;
     const lastLevel = [...reportHistory].reverse().find((entry) => entry.spotId === spot.id)?.level;
     const sameAgain = lastLevel ? `<button class="clear-reports same-again" data-spot="${spot.id}" data-level="${lastLevel}">Same as last time: ${busynessLabels[lastLevel]}</button>` : "";
     const tagPicker = `<p class="where">Anything to add? (optional)</p><div class="area-choices">${Object.entries(reportTagLabels).map(([tag, label]) =>
@@ -6085,7 +6130,7 @@
     if (openStatus(spot, campusClock(spot.campus)).isOpen === false) showClosed = true;
     render();
     document.querySelector(`.card-tap[data-spot="${spot.id}"]`)?.closest(".spot")
-      ?.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      ?.scrollIntoView({ block: "center", behavior: prefersLessMotion() ? "auto" : "smooth" });
   }
   document.getElementById("last-spot").addEventListener("click", (event) => focusSpot(event.currentTarget.dataset.spot));
   // Opens a spot at any school, switching schools first when it's somewhere else.
@@ -6129,6 +6174,7 @@
     note.classList.toggle("exam-soon", / (today|tomorrow) \(/.test(text));
     const dayMessage = examDayMessage(exams, now);
     if (dayMessage) note.textContent = dayMessage;
+    if (!showExamNote) note.hidden = true;
     const todayKey = dateKeyFor(now);
     document.getElementById("exam-list").innerHTML = [...exams].sort((a, b) => a.date.localeCompare(b.date)).filter((exam) => exam.date >= todayKey).map((exam, index) =>
       `<li><span>${escapeHtml(exam.name)} · ${(() => { const [year, month, day] = exam.date.split("-").map(Number); const date = new Date(year, month - 1, day);
@@ -6176,7 +6222,7 @@
   }
   document.getElementById("open-count").addEventListener("click", () => {
     const list = document.getElementById("spot-list");
-    list.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    list.scrollIntoView({ block: "start", behavior: prefersLessMotion() ? "auto" : "smooth" });
     list.focus({ preventScroll: true });
   });
   document.getElementById("settings").addEventListener("toggle", () => {
@@ -6201,6 +6247,19 @@
       renderStudyTime();
     });
   }
+  if (readSetting("motion", "") === "reduce") document.documentElement.dataset.motion = "reduce";
+  document.getElementById("less-motion").checked = document.documentElement.dataset.motion === "reduce";
+  document.getElementById("less-motion").addEventListener("change", (event) => {
+    if (event.target.checked) document.documentElement.dataset.motion = "reduce";
+    else delete document.documentElement.dataset.motion;
+    writeSetting("motion", event.target.checked ? "reduce" : "");
+  });
+  document.getElementById("show-exam-note").checked = showExamNote;
+  document.getElementById("show-exam-note").addEventListener("change", (event) => {
+    showExamNote = event.target.checked;
+    writeSetting("examNote", showExamNote ? "on" : "off");
+    renderExams();
+  });
   document.getElementById("card-food").checked = showCardFood;
   document.getElementById("card-food").addEventListener("change", (event) => {
     showCardFood = event.target.checked;
@@ -6454,6 +6513,7 @@
                 : ""}</span></span>
               ${lastKnownLocation ? distanceTag(spot, now) : ""}
             </span>
+            ${!viewTime && level !== "unknown" && busynessTrend(reportHistory, spot.id, Date.now()) ? `<span class="trend ${busynessTrend(reportHistory, spot.id, Date.now())}">${busynessTrend(reportHistory, spot.id, Date.now()) === "busier" ? "↑ Getting busier" : "↓ Emptying out"}</span>` : ""}
             ${usualLine(spot, now, level)}
             ${tagsLine(spot, now)}
             ${noteSnippet(spotNotes[spot.id]) ? `<span class="card-note"><span class="visually-hidden">Your note: </span>${highlightMatch(noteSnippet(spotNotes[spot.id]), searchText)}</span>` : ""}
@@ -6699,7 +6759,7 @@
     const pin = spotPins.get(spot.id);
     if (pin && !spotMap.hasLayer(pin)) pin.addTo(spotMap);
     pin?.openPopup();
-    panel.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    panel.scrollIntoView({ block: "start", behavior: prefersLessMotion() ? "auto" : "smooth" });
   }
 
   // Saves a two-hour study event at the planned time as a file the phone's calendar app can open.
@@ -6851,7 +6911,7 @@
   let showHiddenFood = false;
   let hiddenFoodKeys = loadList("hiddenFood", (saved) => saved.filter((key) => typeof key === "string"));
   // A study spot to measure food distances from, instead of the viewer's location ("" for the viewer).
-  let foodFromSpotId = "";
+  let foodFromSpotId = readSetting("foodFrom", "");
   function renderFoodFrom() {
     const select = document.getElementById("food-from");
     if (!currentSpots().some((spot) => spot.id === foodFromSpotId)) foodFromSpotId = "";
@@ -6875,7 +6935,7 @@
     const latest = latestFoodTonight(foodOnCampus(foodPlaces, selectedCampus), now);
     const latestLine = document.getElementById("food-latest");
     latestLine.hidden = !latest;
-    latestLine.textContent = latest ? `Open latest tonight: ${latest.place.name}, ${latest.status.text.toLowerCase()}.` : "";
+    latestLine.innerHTML = latest ? `Open latest tonight: <button class="empty-now-spot" data-latest-food="${escapeHtml(foodKeyFor(latest.place))}">${escapeHtml(latest.place.name)}</button>, ${escapeHtml(latest.status.text.toLowerCase())}.` : "";
     const soon = foodMode === "open" ? foodOpeningSoon(foodOnCampus(foodPlaces, selectedCampus).filter((place) => !hiddenFoodKeys.includes(foodKeyFor(place))), now) : [];
     const closing = foodMode === "open" ? foodClosingSoon(foodOnCampus(foodPlaces, selectedCampus).filter((place) => !hiddenFoodKeys.includes(foodKeyFor(place))), now) : [];
     const closingLine = document.getElementById("food-closing");
@@ -7122,12 +7182,12 @@
     document.getElementById("back-to-top").hidden = window.scrollY < 1200;
   }, { passive: true });
   document.getElementById("back-to-top").addEventListener("click", () => {
-    window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    window.scrollTo({ top: 0, behavior: prefersLessMotion() ? "auto" : "smooth" });
     document.getElementById("spot-search").focus({ preventScroll: true });
   });
 
   // What's new shows once for people who have used the app before (they've seen How it works), until they dismiss it.
-  const WHATS_NEW_VERSION = "2026-11-23";
+  const WHATS_NEW_VERSION = "2026-11-29";
   try {
     document.getElementById("whats-new").hidden = !(localStorage.getItem("seenTips") === "yes" && localStorage.getItem("seenWhatsNew") !== WHATS_NEW_VERSION);
   } catch { /* storage unavailable: skip it */ }
@@ -7160,6 +7220,25 @@
     requestLocation(document.getElementById("closest-result"), showClosestSpots);
   });
 
+  // Tapping the latest-open place shows it in the list, opened, even if a filter would hide it.
+  document.getElementById("food-latest").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-latest-food]");
+    if (!button) return;
+    foodMode = "open";
+    selectedFoodType = "all";
+    foodStarredOnly = false;
+    foodNotesOnly = false;
+    foodSearchText = "";
+    document.getElementById("food-search").value = "";
+    showAllFood = true;
+    for (const modeButton of document.querySelectorAll("[data-food-mode]")) modeButton.setAttribute("aria-pressed", String(modeButton.dataset.foodMode === "open"));
+    for (const typeButton of document.querySelectorAll("[data-food-type]")) typeButton.setAttribute("aria-pressed", String(typeButton.dataset.foodType === "all"));
+    document.getElementById("food-starred-only").setAttribute("aria-pressed", "false");
+    document.getElementById("food-notes-only").setAttribute("aria-pressed", "false");
+    expandedFoodKey = button.dataset.latestFood;
+    renderFood();
+    document.querySelector(`.food-tap[data-food-key="${CSS.escape(expandedFoodKey)}"]`)?.scrollIntoView({ block: "center", behavior: prefersLessMotion() ? "auto" : "smooth" });
+  });
   document.getElementById("food-notes-only").addEventListener("click", (event) => {
     foodNotesOnly = !foodNotesOnly;
     event.currentTarget.setAttribute("aria-pressed", String(foodNotesOnly));
@@ -7182,6 +7261,7 @@
 
   document.getElementById("food-from").addEventListener("change", (event) => {
     foodFromSpotId = event.target.value;
+    writeSetting("foodFrom", foodFromSpotId);
     showAllFood = false;
     renderFood();
   });
@@ -8098,8 +8178,11 @@
     if (!studySession.closingWarned && closesWithin(spot, campusNowClock, 15)) {
       studySession = { ...studySession, closingWarned: true };
       saveSession(studySession);
-      notify(`${spot.name} closes soon`, `${spot.name} closes in about 15 minutes. Time to pack up.`);
-      showToast(`${spot.name} closes in about 15 minutes. Time to pack up.`);
+      // Suggests somewhere nearby that stays open, so the session can keep going.
+      const moveTo = tryNearbyInstead(spot, spotsOnCampus(withoutHidden(allSpots, hiddenSpotIds), spot.campus ?? "uiuc"), campusNowClock, reports);
+      const moveText = moveTo ? ` ${moveTo.spot.name} is ${openStatus(moveTo.spot, campusNowClock).text.toLowerCase()}, ${describeDistance(moveTo.miles)}.` : "";
+      notify(`${spot.name} closes soon`, `${spot.name} closes in about 15 minutes. Time to pack up.${moveText}`);
+      showToast(`${spot.name} closes in about 15 minutes. Time to pack up.${moveText}`);
     }
     const examSoon = examCountdownForTask(studySession.task, exams, new Date(now));
     const doing = studySession.task ? `${studySession.task}${examSoon ? ` (${examSoon})` : ""} at ` : "Studying at ";
@@ -8368,7 +8451,7 @@
 
   // Reset everything this browser has saved, with a chance to undo.
   document.getElementById("reset-data").addEventListener("click", () => {
-    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "cardFood", "lastBackupNudge", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
+    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "cardFood", "lastBackupNudge", "foodFrom", "motion", "examNote", "lastMonthRecap", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
       "hiddenSpots", "foodFavorites", "studyLog", "dismissedHoursNotice", "mapsApp", "studyGoal", "sessionAlerts", "seenTips", "openReminders", "soundChoice", "soundVolume", "soundWithTimer"];
     let saved = {};
     try { saved = Object.fromEntries(keys.map((key) => [key, localStorage.getItem(key)])); keys.forEach((key) => localStorage.removeItem(key)); } catch { /* nothing saved */ }
@@ -8589,7 +8672,12 @@
     const weekKey = dateKeyFor(startOfWeek(new Date()));
     // On the first visit of a week, last week's recap replaces yesterday's, since it covers more.
     const weekly = localStorage.getItem("lastWeekRecap") !== weekKey ? weeklyRecapText(studyLog, allSpots, new Date(), studyGoalHours) : "";
-    const recap = weekly || (localStorage.getItem("lastRecapDay") !== today ? dailyRecap(studyLog, allSpots, new Date()) : "");
+    // The first visit of a month gets last month's recap instead, since it covers the most.
+    const monthKey = today.slice(0, 7);
+    // Only in a month's first week, so a late first visit doesn't recap a month that's long over.
+    const monthly = localStorage.getItem("lastMonthRecap") !== monthKey && new Date().getDate() <= 7 ? monthlyRecapText(studyLog, allSpots, new Date()) : "";
+    localStorage.setItem("lastMonthRecap", monthKey);
+    const recap = monthly || weekly || (localStorage.getItem("lastRecapDay") !== today ? dailyRecap(studyLog, allSpots, new Date()) : "");
     if (recap) setTimeout(() => showToast(recap), 1200);
     // Once a month at most, and never on top of a recap, a reminder to back up.
     const hasData = studyLog.length > 0 || Object.keys(spotNotes).length > 0 || favoriteIds.length > 0;
