@@ -188,6 +188,8 @@
   .map-pin.academic { background: var(--academic-tile); }
   .map-pin.union { background: var(--union-tile); }
   .map-pin.is-closed { opacity: .45; }
+  /* Your favorites are a little bigger, with an orange edge, so they're easy to find on the map. */
+  .map-pin.is-favorite { width: 22px; height: 22px; margin: -2px; border-color: var(--illini-orange); border-width: 3px; }
   .map-pin.food { width: 12px; height: 12px; background: var(--food-pin); border-width: 1.5px; }
   .food-section { display: grid; gap: 8px; }
   .food-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
@@ -782,6 +784,7 @@
     <label class="switch-row"><input type="checkbox" id="show-weather"> Show the weather (asks Open-Meteo, sending only the school's location)</label>
     <label class="switch-row"><input type="checkbox" id="compact-list"> Compact list (name, status, and busyness only)</label>
     <label class="switch-row"><input type="checkbox" id="card-food"> Show the nearest food on each spot</label>
+    <label class="switch-row"><input type="checkbox" id="always-closed"> Always list closed spots (not folded away)</label>
     <label class="switch-row"><input type="checkbox" id="less-motion"> Less motion (no sliding or smooth scrolling)</label>
     <label class="switch-row"><input type="checkbox" id="show-exam-note"> Show the exam countdown at the top</label>
     <div class="setting">
@@ -860,18 +863,24 @@
       <p class="map-note" id="food-ratings-count" hidden></p>
       <button class="clear-reports" id="clear-ratings">Clear all my ratings</button>
     </div>
+    <div class="setting" id="hidden-setting" hidden>
+      <span class="offer-filter-label">Spots you hid</span>
+      <ul class="recent-sessions" id="hidden-list"></ul>
+    </div>
     <div class="setting" id="settings-exams">
       <span class="offer-filter-label">My exams</span>
-      <p class="map-note">Add an exam to count down to it at the top of the page. Saved only on this device.</p>
+      <p class="map-note">Add an exam to count down to it at the top of the page. The time is optional; with one, exam day counts down in hours. Saved only on this device.</p>
       <div class="exam-form">
         <input type="text" id="exam-name" maxlength="40" placeholder="Like: CS 124 final" aria-label="Exam name">
         <input type="date" id="exam-date" aria-label="Exam date">
+        <input type="time" id="exam-time" aria-label="Exam time (optional)" title="Time (optional)">
         <button class="offer" id="add-exam">Add</button>
       </div>
       <p class="location-problem" id="exam-error" role="alert" hidden>Add a name and a date.</p>
       <ul class="recent-sessions" id="exam-list"></ul>
       <button class="clear-reports" id="all-exams-calendar" hidden>Add all exams to my calendar</button>
       <p class="map-note" id="past-exams" hidden></p>
+      <button class="clear-reports" id="clear-past-exams" hidden>Clear past exams</button>
     </div>
     <div class="setting" id="reminder-setting" hidden>
       <span class="offer-filter-label">Your reminders</span>
@@ -4537,10 +4546,13 @@
 
   // Exams you've added: a name (up to 40 letters) and a date ("YYYY-MM-DD"), soonest first; bad entries are skipped.
   // With todayKey, a date before today is refused too.
-  function addExam(exams, name, date, todayKey = "") {
+  // time is optional, "HH:MM" (24-hour), and sorts exams on the same day.
+  function addExam(exams, name, date, todayKey = "", time = "") {
     const cleanName = (name ?? "").trim().slice(0, 40);
     if (!cleanName || !/^\d{4}-\d{2}-\d{2}$/.test(date ?? "") || date < todayKey) return null;
-    return [...exams, { name: cleanName, date }].sort((a, b) => a.date.localeCompare(b.date));
+    const examTime = /^\d{2}:\d{2}$/.test(time ?? "") ? time : "";
+    return [...exams, { name: cleanName, date, ...(examTime ? { time: examTime } : {}) }]
+      .sort((a, b) => `${a.date} ${a.time ?? ""}`.localeCompare(`${b.date} ${b.time ?? ""}`));
   }
   // "CS 124 final in 12 days (Fri, Dec 11)" for the next exam today or later, or "" when there isn't one.
   function nextExamText(exams, now) {
@@ -4550,7 +4562,12 @@
     const [year, month, day] = next.date.split("-").map(Number);
     const date = new Date(year, month - 1, day);
     const days = Math.round((date - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
-    const when = days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`;
+    // On exam day, a set time gives a countdown in hours: "today at 7pm (in 5 h)".
+    const [hours, minutes] = (next.time ?? "").split(":").map(Number);
+    const startsIn = next.time ? hours * 60 + minutes - (now.getHours() * 60 + now.getMinutes()) : null;
+    const atTime = next.time ? ` at ${formatTime(hours * 60 + minutes)}` : "";
+    const countdown = days === 0 && startsIn !== null ? (startsIn > 0 ? ` (in ${startsIn < 60 ? `${startsIn} min` : `${Math.round(startsIn / 60)} h`})` : " (now)") : "";
+    const when = days === 0 ? `today${atTime}${countdown}` : days === 1 ? `tomorrow${atTime}` : `in ${days} days`;
     return `${next.name} ${when} (${dayNames[date.getDay()]}, ${monthNames[date.getMonth()]} ${date.getDate()})`;
   }
 
@@ -4597,9 +4614,15 @@
     const events = exams.flatMap((exam) => {
       const [year, month, day] = exam.date.split("-").map(Number);
       const next = new Date(Date.UTC(year, month - 1, day + 1));
+      // With a time, it's a 2-hour event at that local time; otherwise an all-day event.
+      const timed = /^\d{2}:\d{2}$/.test(exam.time ?? "");
+      const [hour, minute] = timed ? exam.time.split(":").map(Number) : [0, 0];
+      const endHour = String(Math.min(hour + 2, 23)).padStart(2, "0");
+      const start = timed ? `DTSTART:${exam.date.replace(/-/g, "")}T${exam.time.replace(":", "")}00` : `DTSTART;VALUE=DATE:${exam.date.replace(/-/g, "")}`;
+      const end = timed ? `DTEND:${exam.date.replace(/-/g, "")}T${endHour}${String(minute).padStart(2, "0")}00` : `DTEND;VALUE=DATE:${compact(next)}`;
       return ["BEGIN:VEVENT", `UID:exam-${exam.date}-${exam.name.replace(/[^a-z0-9]/gi, "")}@study-spot-finder`,
         `DTSTAMP:${stampTime.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "")}`,
-        `DTSTART;VALUE=DATE:${exam.date.replace(/-/g, "")}`, `DTEND;VALUE=DATE:${compact(next)}`,
+        start, end,
         `SUMMARY:${text(exam.name)}`, "END:VEVENT"];
     });
     return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Study Spot Finder//EN", ...events, "END:VCALENDAR", ""].join("\r\n");
@@ -5143,7 +5166,15 @@
   function examDayMessage(exams, now) {
     const todayKey = dateKeyFor(now);
     const tomorrowKey = dateKeyFor(daysLater(now, 1));
-    const today = exams.filter((exam) => exam.date === todayKey).map((exam) => exam.name);
+    const todayExams = exams.filter((exam) => exam.date === todayKey);
+    // One timed exam today keeps its time and countdown: "Good luck on CS 124 final today at 7pm (in 5 h)!"
+    if (todayExams.length === 1 && todayExams[0].time) {
+      const [hours, minutes] = todayExams[0].time.split(":").map(Number);
+      const startsIn = hours * 60 + minutes - (now.getHours() * 60 + now.getMinutes());
+      const countdown = startsIn > 0 ? ` (in ${startsIn < 60 ? `${startsIn} min` : `${Math.round(startsIn / 60)} h`})` : "";
+      return `Good luck on ${todayExams[0].name} today at ${formatTime(hours * 60 + minutes)}${countdown}!`;
+    }
+    const today = todayExams.map((exam) => exam.name);
     if (today.length) return `Good luck on ${today.join(" and ")} today!`;
     const tomorrow = exams.filter((exam) => exam.date === tomorrowKey).map((exam) => exam.name);
     return tomorrow.length ? `${tomorrow.join(" and ")} ${tomorrow.length === 1 ? "is" : "are"} tomorrow. A good night's sleep helps.` : "";
@@ -5240,7 +5271,7 @@
   // Saved exams that are well formed: a name and a "YYYY-MM-DD" date.
   function cleanExams(saved) {
     return Array.isArray(saved) ? saved.filter((exam) => exam && typeof exam.name === "string" && exam.name.trim() && /^\d{4}-\d{2}-\d{2}$/.test(exam.date ?? ""))
-      .map((exam) => ({ name: exam.name.trim().slice(0, 40), date: exam.date })) : [];
+      .map((exam) => ({ name: exam.name.trim().slice(0, 40), date: exam.date, ...(/^\d{2}:\d{2}$/.test(exam.time ?? "") ? { time: exam.time } : {}) })) : [];
   }
   // An exam moved to a new date (kept in date order), or null when the date isn't valid.
   function changeExamDate(exams, name, oldDate, newDate) {
@@ -5297,6 +5328,15 @@
     const minutes = Math.floor((nowMs - fetchedMs) / 60000);
     if (minutes < 30) return "";
     return `(weather from ${minutes < 60 ? `${minutes} min` : formatDuration(Math.floor(minutes / 60) * 60)} ago)`;
+  }
+
+  // Exams before today, for "Clear past exams".
+  function withoutPastExams(exams, now) {
+    return exams.filter((exam) => exam.date >= dateKeyFor(now));
+  }
+  // The next theme when cycling with the d key: system, light, dark, then back.
+  function nextTheme(theme) {
+    return { system: "light", light: "dark", dark: "system", sunset: "system" }[theme] ?? "system";
   }
 
   // Food places that are closed now but open within the next `within` minutes, soonest first: [{ place, minutes }].
@@ -5720,7 +5760,8 @@
   // "best" keeps best-first order; "near" sorts by distance once the location is known.
   let sortMode = "best";
   // Closed spots sit folded under one row until someone opens it.
-  let showClosed = false;
+  let alwaysShowClosed = readSetting("alwaysClosed", "") === "on";
+  let showClosed = alwaysShowClosed;
 
   function renderEmptyNow(now) {
     const emptySpots = currentSpots().filter((spot) => isEmptyNow(spot, now, reports));
@@ -6129,8 +6170,10 @@
   // Up to three open places within a 5-minute walk, so a study break doesn't need the Food panel.
   function nearbyFoodHtml(spot) {
     const now = campusClock(spot.campus);
-    const nearby = foodNearSpot(spot, foodPlaces, now);
-    const items = nearby.map(({ place, miles }) => `<li><span class="food-name">${escapeHtml(place.name)}</span>
+    // Starred places come first among the nearby ones.
+    const nearby = favoriteFoodFirst(foodNearSpot(spot, foodPlaces, now), foodFavoriteKeys);
+    const items = nearby.map(({ place, miles }) => `<li><span class="food-name">${foodFavoriteKeys.includes(foodKeyFor(place)) ? `<span aria-label="Starred: ">★ </span>` : ""}${escapeHtml(place.name)}${
+      foodRatings[foodKeyFor(place)] ? ` <span class="rating-inline" aria-label="you rated it ${foodRatings[foodKeyFor(place)]} stars">${"★".repeat(foodRatings[foodKeyFor(place)])}</span>` : ""}</span>
       <span class="status ${foodStatus(place, now).closingSoon ? "closing" : "open"}">${foodStatus(place, now).text}</span>
       <span class="food-details">${place.kind} · ${describeDistance(miles)}</span></li>`).join("");
     return `<div class="nearby-food"><p class="where">Food within a 5-minute walk</p>${nearby.length
@@ -6309,13 +6352,14 @@
     const todayKey = dateKeyFor(now);
     document.getElementById("exam-list").innerHTML = [...exams].sort((a, b) => a.date.localeCompare(b.date)).filter((exam) => exam.date >= todayKey).map((exam, index) =>
       `<li><span>${escapeHtml(exam.name)} · ${(() => { const [year, month, day] = exam.date.split("-").map(Number); const date = new Date(year, month - 1, day);
-        return `${dayNames[date.getDay()]}, ${monthNames[date.getMonth()]} ${date.getDate()}`; })()} · <strong>${examDaysText(exam.date, now)}</strong>${examStudyMinutes(exam, studyLog) ? ` · ${formatDuration(examStudyMinutes(exam, studyLog))} studied` : ""}</span><span class="exam-actions"><button class="clear-reports" data-exam-calendar="${escapeHtml(exam.name)}|${exam.date}">Calendar</button>
+        return `${dayNames[date.getDay()]}, ${monthNames[date.getMonth()]} ${date.getDate()}${exam.time ? `, ${formatTime(Number(exam.time.slice(0, 2)) * 60 + Number(exam.time.slice(3)))}` : ""}`; })()} · <strong>${examDaysText(exam.date, now)}</strong>${examStudyMinutes(exam, studyLog) ? ` · ${formatDuration(examStudyMinutes(exam, studyLog))} studied` : ""}</span><span class="exam-actions"><button class="clear-reports" data-exam-calendar="${escapeHtml(exam.name)}|${exam.date}">Calendar</button>
         <button class="clear-reports" data-study-exam="${escapeHtml(exam.name)}">Study for this</button>
         <button class="clear-reports" data-change-exam="${escapeHtml(exam.name)}|${exam.date}">Change date</button>
         <button class="clear-reports" data-share-exam="${escapeHtml(exam.name)}|${exam.date}">Share</button>
         <button class="clear-reports" data-remove-exam="${escapeHtml(exam.name)}|${exam.date}">Remove</button></span></li>`).join("");
     const past = pastExams(exams, now);
     document.getElementById("past-exams").hidden = past.length === 0;
+    document.getElementById("clear-past-exams").hidden = past.length === 0;
     document.getElementById("past-exams").textContent = past.length ? `Recent exams: ${past.map((exam) => {
       const [year, month, day] = exam.date.split("-").map(Number);
       const studied = examStudyMinutes(exam, studyLog);
@@ -6325,7 +6369,7 @@
   document.getElementById("add-exam").addEventListener("click", () => {
     const dateValue = document.getElementById("exam-date").value;
     const todayKey = dateKeyFor(new Date());
-    const added = addExam(exams, document.getElementById("exam-name").value, dateValue, todayKey);
+    const added = addExam(exams, document.getElementById("exam-name").value, dateValue, todayKey, document.getElementById("exam-time").value);
     const examError = document.getElementById("exam-error");
     examError.hidden = Boolean(added);
     examError.textContent = dateValue && dateValue < todayKey ? "That date has passed. Pick today or a later date." : "Add a name and a date.";
@@ -6334,6 +6378,7 @@
     saveList("exams", exams);
     document.getElementById("exam-name").value = "";
     document.getElementById("exam-date").value = "";
+    document.getElementById("exam-time").value = "";
     renderExams();
     showToast("Exam added. The countdown is at the top of the page.");
   });
@@ -6363,6 +6408,10 @@
     if ("Notification" in window && Notification.permission === "denied") {
       document.getElementById("session-alerts-note").textContent = "Notifications are blocked for this page. To use them, allow notifications in your browser's site settings.";
     }
+    const hiddenAll = hiddenSpotIds.map((id) => allSpots.find((spot) => spot.id === id)).filter(Boolean);
+    document.getElementById("hidden-setting").hidden = hiddenAll.length === 0;
+    document.getElementById("hidden-list").innerHTML = hiddenAll.map((spot) => `<li><span>${escapeHtml(spot.name)} (${escapeHtml(campuses[spot.campus ?? "uiuc"].split(" (")[0])})</span>
+      <button class="clear-reports" data-unhide="${spot.id}" aria-label="Show ${escapeHtml(spot.name)} again">Show again</button></li>`).join("");
     const rated = ratingsListing(spotRatings, allSpots);
     // Jump links appear for sections that have something in them, and Exams shows how many are coming up.
     const upcomingExams = exams.filter((exam) => exam.date >= dateKeyFor(new Date())).length;
@@ -6409,6 +6458,13 @@
     showExamNote = event.target.checked;
     writeSetting("examNote", showExamNote ? "on" : "off");
     renderExams();
+  });
+  document.getElementById("always-closed").checked = alwaysShowClosed;
+  document.getElementById("always-closed").addEventListener("change", (event) => {
+    alwaysShowClosed = event.target.checked;
+    showClosed = alwaysShowClosed;
+    writeSetting("alwaysClosed", alwaysShowClosed ? "on" : "");
+    render();
   });
   document.getElementById("card-food").checked = showCardFood;
   document.getElementById("card-food").addEventListener("change", (event) => {
@@ -6464,6 +6520,16 @@
       showToast("Ratings are back");
     });
   });
+  document.getElementById("hidden-list").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-unhide]");
+    if (!button) return;
+    const spot = allSpots.find((studySpot) => studySpot.id === button.dataset.unhide);
+    hiddenSpotIds = hiddenSpotIds.filter((id) => id !== button.dataset.unhide);
+    saveList("hiddenSpots", hiddenSpotIds);
+    render();
+    document.getElementById("settings").dispatchEvent(new Event("toggle"));
+    showToast(`${spot?.name ?? "That spot"} is back in your list.`);
+  });
   document.getElementById("ratings-list").addEventListener("click", (event) => {
     const button = event.target.closest("[data-open-rated]");
     if (!button) return;
@@ -6478,6 +6544,17 @@
     setTimeout(() => document.getElementById(`note-${button.dataset.openNote}`)?.focus({ preventScroll: true }), 400);
   });
   document.getElementById("share-week").addEventListener("click", () => shareText(weekShareText(studyLog, allSpots, new Date())));
+  document.getElementById("clear-past-exams").addEventListener("click", () => {
+    const before = exams;
+    exams = withoutPastExams(exams, new Date());
+    saveList("exams", exams);
+    renderExams();
+    showToast(`Cleared ${before.length - exams.length} past ${before.length - exams.length === 1 ? "exam" : "exams"}.`, () => {
+      exams = before;
+      saveList("exams", exams);
+      renderExams();
+    });
+  });
   document.getElementById("all-exams-calendar").addEventListener("click", () => {
     const upcoming = exams.filter((exam) => exam.date >= dateKeyFor(new Date()));
     const link = document.createElement("a");
@@ -6573,7 +6650,7 @@
     document.getElementById("week-toggle").textContent = `This week's hours at ${campuses[selectedCampus]}`;
     const box = document.getElementById("week-table");
     if (box.hidden) return;
-    const { days, rows } = weekTable(withoutHidden(currentSpots(), hiddenSpotIds), campusNow());
+    const { days, rows } = weekTable(favoritesFirst(withoutHidden(currentSpots(), hiddenSpotIds), favoriteIds), campusNow());
     box.innerHTML = `<p class="week-scroll-note">Swipe the table sideways for more days.</p><table class="week-table"><caption class="visually-hidden">Hours for the next 7 days</caption>
       <thead><tr><th scope="col">Spot</th>${days.map((day, index) => `<th scope="col"${index === 0 ? ' class="wk-today"' : ""}>${day}</th>`).join("")}</tr></thead>
       <tbody>${rows.map(({ spot, cells }) => `<tr><th scope="row"><button class="week-spot" data-focus-spot="${spot.id}">${favoriteIds.includes(spot.id) ? `<span aria-label="Favorite: ">★ </span>` : ""}${escapeHtml(spot.name)}</button></th>${cells
@@ -7097,7 +7174,7 @@
     // A kind of place this campus doesn't have would show an empty list.
     if (!currentSpots().some((spot) => spot.type === selectedCategoryId)) selectedCategoryId = "all";
     expandedSpotId = null;
-    showClosed = false;
+    showClosed = alwaysShowClosed;
     renderCategoryButtons();
     render();
     if (spotMap) {
@@ -7245,7 +7322,8 @@
     foodPinLayer.clearLayers();
     for (const { place } of results) {
       L.marker(place.location, { title: place.name, alt: place.name, icon: L.divIcon({ className: "", html: `<span class="map-pin food"></span>`, iconSize: [12, 12], iconAnchor: [6, 6] }) })
-        .bindPopup(`<strong>${escapeHtml(place.name)}</strong><br>${place.kind}<br>${foodStatus(place, now).text}<br>${walkLink(place.name, place.location, "popup-walk", mapsApp)}`)
+        .bindPopup(`<strong>${escapeHtml(place.name)}</strong>${foodRatings[foodKeyFor(place)] ? ` <span class="rating-inline" aria-label="You rated it ${foodRatings[foodKeyFor(place)]} stars">${"★".repeat(foodRatings[foodKeyFor(place)])}</span>` : ""}<br>${place.kind}<br>${foodStatus(place, now).text}<br>${
+          noteSnippet(foodNotes[foodKeyFor(place)]) ? `<span class="popup-note">Your note: ${escapeHtml(noteSnippet(foodNotes[foodKeyFor(place)]))}</span><br>` : ""}${walkLink(place.name, place.location, "popup-walk", mapsApp)}`)
         .addTo(foodPinLayer);
     }
   }
@@ -7269,7 +7347,7 @@
         continue;
       }
       pin
-        .setIcon(pinIcon(`${spot.type}${status.isOpen === false ? " is-closed" : ` ring-${recentLevel(spot, now, visibleReports())}`}`))
+        .setIcon(pinIcon(`${spot.type}${status.isOpen === false ? " is-closed" : ` ring-${recentLevel(spot, now, visibleReports())}`}${favoriteIds.includes(spot.id) ? " is-favorite" : ""}`))
         .setPopupContent(`<strong>${spot.name}</strong>${spotRatings[spot.id] ? ` <span class="rating-inline" aria-label="You rated it ${spotRatings[spot.id]} stars">${"★".repeat(spotRatings[spot.id])}</span>` : ""}<br>${status.text}<br>${
           noteSnippet(spotNotes[spot.id]) ? `<span class="popup-note">Your note: ${escapeHtml(noteSnippet(spotNotes[spot.id]))}</span><br>` : ""}${walkLink(spot.name, spot.location, "popup-walk", mapsApp)}${
           status.isOpen === true && !viewTime ? `<span class="popup-levels">${Object.entries(busynessLabels).map(([level, label]) =>
@@ -8735,7 +8813,7 @@
 
   // Reset everything this browser has saved, with a chance to undo.
   document.getElementById("reset-data").addEventListener("click", () => {
-    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "cardFood", "lastBackupNudge", "foodFrom", "motion", "examNote", "lastMonthRecap", "ratings", "foodRatings", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
+    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "cardFood", "lastBackupNudge", "foodFrom", "motion", "examNote", "lastMonthRecap", "ratings", "foodRatings", "alwaysClosed", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
       "hiddenSpots", "foodFavorites", "studyLog", "dismissedHoursNotice", "mapsApp", "studyGoal", "sessionAlerts", "seenTips", "openReminders", "soundChoice", "soundVolume", "soundWithTimer"];
     let saved = {};
     try { saved = Object.fromEntries(keys.map((key) => [key, localStorage.getItem(key)])); keys.forEach((key) => localStorage.removeItem(key)); } catch { /* nothing saved */ }
@@ -8743,10 +8821,11 @@
       hidden: hiddenSpotIds, foodFavorites: foodFavoriteKeys, studyLog, dismissed: dismissedHoursNotice, mapsApp, studyGoalHours, sessionAlerts, openReminders,
       campus: selectedCampus, theme: themeChoice, large: document.documentElement.dataset.text === "large", lastSpot, lastFloors, exams, hiddenFoodKeys, recentCampuses, recentSearches, foodNotes, compact: document.documentElement.dataset.density === "compact",
       contrast: document.documentElement.dataset.contrast === "high", units: { ...displayUnits },
-      later: { spotRatings, foodRatings, dailyGoalMinutes, autoNextSession, showCardFood, showExamNote, foodFromSpotId, motion: document.documentElement.dataset.motion } };
+      later: { alwaysShowClosed, spotRatings, foodRatings, dailyGoalMinutes, autoNextSession, showCardFood, showExamNote, foodFromSpotId, motion: document.documentElement.dataset.motion } };
     // Settings added later live in their own variables, so they're reset (and restored on Undo) here too.
     const applyLater = (later) => {
-      ({ spotRatings, foodRatings, dailyGoalMinutes, autoNextSession, showCardFood, showExamNote, foodFromSpotId } = later);
+      ({ alwaysShowClosed, spotRatings, foodRatings, dailyGoalMinutes, autoNextSession, showCardFood, showExamNote, foodFromSpotId } = later);
+      document.getElementById("always-closed").checked = alwaysShowClosed;
       if (later.motion) document.documentElement.dataset.motion = later.motion;
       else delete document.documentElement.dataset.motion;
       document.getElementById("auto-next").checked = autoNextSession;
@@ -8754,7 +8833,7 @@
       document.getElementById("show-exam-note").checked = showExamNote;
       document.getElementById("less-motion").checked = Boolean(later.motion);
     };
-    applyLater({ spotRatings: {}, foodRatings: {}, dailyGoalMinutes: 0, autoNextSession: false, showCardFood: true, showExamNote: true, foodFromSpotId: "", motion: undefined });
+    applyLater({ alwaysShowClosed: false, spotRatings: {}, foodRatings: {}, dailyGoalMinutes: 0, autoNextSession: false, showCardFood: true, showExamNote: true, foodFromSpotId: "", motion: undefined });
     favoriteIds = [];
     reportHistory = [];
     spotNotes = {};
@@ -8801,7 +8880,7 @@
   // Keyboard shortcuts: "/" searches, f, m, and w open Food, Map, and this week's hours, "?" lists them all, and Escape
   // closes an open spot or leaves the search box.
   const shortcutList = [["/", "Search spots"], ["f", "Open or close Food"], ["m", "Open or close the map"],
-    ["w", "This week's hours for every spot"], ["p", "Pick a spot for me"], ["s", "Open Settings"], ["e", "Add an exam"], ["c", "Show or hide closed spots"], ["t", "Start a 25-minute timer at the open spot"], ["r", "Rate the open spot"], ["1–4", "All, then each kind of place"], ["a", "Study again (your last session)"], ["n", "Write a note on the open spot"], ["Enter", "In the search box, open the top spot"], ["↑ ↓", "Move between spots (once one is selected)"], ["?", "Show this list"], ["Esc", "Close an open spot, or leave a text box"]];
+    ["w", "This week's hours for every spot"], ["p", "Pick a spot for me"], ["s", "Open Settings"], ["e", "Add an exam"], ["c", "Show or hide closed spots"], ["d", "Switch the theme (device, light, dark)"], ["t", "Start a 25-minute timer at the open spot"], ["r", "Rate the open spot"], ["1–4", "All, then each kind of place"], ["a", "Study again (your last session)"], ["n", "Write a note on the open spot"], ["Enter", "In the search box, open the top spot"], ["↑ ↓", "Move between spots (once one is selected)"], ["?", "Show this list"], ["Esc", "Close an open spot, or leave a text box"]];
   function showShortcuts() {
     document.getElementById("shortcut-list").innerHTML = shortcutList.map(([key, action]) => `<dt><kbd>${escapeHtml(key)}</kbd></dt><dd>${action}</dd>`).join("");
     const dialog = document.getElementById("shortcuts");
@@ -8860,6 +8939,12 @@
         if (box) { box.focus(); box.scrollIntoView({ block: "center" }); } else showToast("Open a spot first, then press n to write a note.");
       },
       c: () => document.querySelector('#spot-list [data-action="toggle-closed"]')?.click(),
+      d: () => {
+        const theme = nextTheme(themeChoice);
+        try { localStorage.setItem("theme", theme); } catch { /* storage unavailable: keep for this visit */ }
+        applyDisplaySettings(theme, document.documentElement.dataset.text === "large");
+        showToast(`Theme: ${{ system: "same as this device", light: "light", dark: "dark" }[theme]}.`);
+      },
       r: () => {
         const star = document.querySelector(".spot.expanded .rating-star");
         if (star) { star.focus(); star.scrollIntoView({ block: "center" }); } else showToast("Open a spot first, then press r to rate it.");
