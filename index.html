@@ -487,6 +487,7 @@
   .task-chips { margin-top: 6px; }
   .food-soon { color: var(--empty); }
   .food-closing { color: var(--some); }
+  .wet-ahead { color: var(--accent); font-weight: 600; }
   .volume-row { display: grid; gap: 4px; color: var(--muted); font-size: .85rem; font-weight: 600; }
   .volume-row input { width: 100%; min-height: 32px; accent-color: var(--illini-orange); }
   button.find-closest.is-playing { background: var(--card); color: var(--accent); }
@@ -789,6 +790,7 @@
       <p class="study-summary study-tasks" id="study-compare" hidden></p>
       <p class="study-summary study-tasks" id="study-top-spots" hidden></p>
       <p class="study-summary study-tasks" id="study-pattern" hidden></p>
+      <p class="study-summary study-tasks" id="study-months" hidden></p>
       <button class="offer" id="share-week" hidden>Share my week</button>
       <p class="study-summary report-count" id="report-count" hidden></p>
       <div class="study-chart" id="study-chart" hidden></div>
@@ -805,6 +807,15 @@
         <button class="offer" data-goal="20">20 h</button>
       </div>
       <p class="map-note" id="goal-suggestion" hidden></p>
+      <span class="offer-filter-label" id="daily-goal-label">Daily goal</span>
+      <div class="offer-choices" role="group" aria-labelledby="daily-goal-label">
+        <button class="offer" data-daily-goal="0">None</button>
+        <button class="offer" data-daily-goal="60">1 h</button>
+        <button class="offer" data-daily-goal="120">2 h</button>
+        <button class="offer" data-daily-goal="180">3 h</button>
+        <button class="offer" data-daily-goal="240">4 h</button>
+      </div>
+      <p class="map-note" id="daily-goal-text" hidden></p>
       <div class="goal-progress" id="goal-progress" hidden>
         <div class="goal-bar" role="progressbar" aria-labelledby="goal-text" aria-valuemin="0" aria-valuemax="100"><span></span></div>
         <p class="map-note" id="goal-text"></p>
@@ -847,6 +858,7 @@
     </div>
     <div class="setting">
       <span class="offer-filter-label">Reset</span>
+      <button class="offer" id="clear-all-reports">Clear all my busyness reports</button>
       <button class="offer" id="reset-data">Erase all my data on this device</button>
       <p class="map-note">Removes favorites, hidden spots, notes, reports, history, study time, and settings. You can undo right after.</p>
     </div>
@@ -5032,6 +5044,75 @@
     });
   }
 
+  // How many places each Food list would show: { open, late, dining }.
+  function foodCountsByMode(places, now) {
+    return Object.fromEntries(["open", "late", "dining"].map((mode) => [mode, foodToShow(places, now, mode).length]));
+  }
+  // How many places of each kind are in a list: { all, meals, coffee, market }.
+  function foodCountsByType(places) {
+    const counts = { all: places.length, meals: 0, coffee: 0, market: 0 };
+    for (const place of places) counts[foodType(place)] += 1;
+    return counts;
+  }
+
+  // Study minutes in each of the last `months` calendar months, oldest first: [{ label, minutes }].
+  function monthlyTotals(log, now, months = 6) {
+    return Array.from({ length: months }, (_, index) => {
+      const start = new Date(now.getFullYear(), now.getMonth() - (months - 1 - index), 1);
+      const end = new Date(start.getFullYear(), start.getMonth() + 1, 1);
+      const minutes = log.filter((entry) => entry.endTime >= start.getTime() && entry.endTime < end.getTime()).reduce((total, entry) => total + entry.minutes, 0);
+      return { label: monthNames[start.getMonth()], minutes };
+    });
+  }
+
+  // When every spot is closed, the one that opens soonest, as { spot, time }, or null.
+  function firstToOpen(spots, now) {
+    let best = null;
+    for (const spot of spots) {
+      if (openStatus(spot, now).isOpen !== false) return null;
+      const time = nextOpenTime(spot, now);
+      if (time && (!best || time < best.time)) best = { spot, time };
+    }
+    return best;
+  }
+
+  // The first hour in the next few with rain, snow, or storms forecast (or at least a 60% chance of rain), as
+  // { timeMs, kind }, or null. Hourly times are in UTC, as the forecast is fetched.
+  function wetHourAhead(hourly, nowMs, hours = 3, minChance = 60) {
+    if (!hourly?.time) return null;
+    for (let ahead = 1; ahead <= hours; ahead++) {
+      const timeMs = Math.floor(nowMs / 3600000) * 3600000 + ahead * 3600000;
+      const index = hourly.time.indexOf(new Date(timeMs).toISOString().slice(0, 13) + ":00");
+      if (index < 0) continue;
+      const kind = weatherIconKind(hourly.weather_code[index]);
+      if (["rain", "snow", "storm"].includes(kind)) return { timeMs, kind };
+      if ((hourly.precipitation_probability?.[index] ?? 0) >= minChance) return { timeMs, kind: "rain" };
+    }
+    return null;
+  }
+
+  // A note for exam day and the day before, or "".
+  function examDayMessage(exams, now) {
+    const todayKey = dateKeyFor(now);
+    const tomorrowKey = dateKeyFor(daysLater(now, 1));
+    const today = exams.filter((exam) => exam.date === todayKey).map((exam) => exam.name);
+    if (today.length) return `Good luck on ${today.join(" and ")} today!`;
+    const tomorrow = exams.filter((exam) => exam.date === tomorrowKey).map((exam) => exam.name);
+    return tomorrow.length ? `${tomorrow.join(" and ")} ${tomorrow.length === 1 ? "is" : "are"} tomorrow. A good night's sleep helps.` : "";
+  }
+
+  // Today's study against a daily goal in minutes: "45 min of 2 h today", or "" with no goal.
+  function dailyGoalText(log, now, goalMinutes) {
+    if (!goalMinutes) return "";
+    const minutes = minutesToday(log, now);
+    return minutes >= goalMinutes ? `Daily goal done: ${formatDuration(minutes)} today.` : `${formatDuration(minutes)} of ${formatDuration(goalMinutes)} today.`;
+  }
+
+  // A thank-you when your report count reaches 10, 25, 50, 100, 250, or 500, or "".
+  function reportMilestoneText(total) {
+    return [10, 25, 50, 100, 250, 500].includes(total) ? `That's ${total} reports. Thanks for helping people find seats!` : "";
+  }
+
   // Food places that are closed now but open within the next `within` minutes, soonest first: [{ place, minutes }].
   function foodOpeningSoon(places, now, within = 60) {
     const minutesNow = now.getHours() * 60 + now.getMinutes();
@@ -5431,6 +5512,7 @@
   const writeSetting = (key, value) => { try { localStorage.setItem(key, value); } catch { /* storage unavailable: keep in memory */ } };
   let mapsApp = readSetting("mapsApp", "google") === "apple" ? "apple" : "google";
   let autoNextSession = readSetting("autoNext", "") === "on";
+  let dailyGoalMinutes = [0, 60, 120, 180, 240].includes(Number(readSetting("dailyGoal", "0"))) ? Number(readSetting("dailyGoal", "0")) : 0;
   let studyGoalHours = [0, 5, 10, 15, 20].includes(Number(readSetting("studyGoal", "0"))) ? Number(readSetting("studyGoal", "0")) : 0;
   let sessionAlerts = readSetting("sessionAlerts", "off") === "on";
   let dismissedHoursNotice = (() => { try { return localStorage.getItem("dismissedHoursNotice"); } catch { return null; } })();
@@ -5478,6 +5560,10 @@
     const streak = studyStreak(studyLog, now);
     document.getElementById("study-summary").textContent = `${studySummary(studyLog, allSpots, now)}${streak >= 2 ? ` ${streak}-day streak, keep it going!` : ""}`;
     for (const button of document.querySelectorAll("[data-goal]")) button.setAttribute("aria-pressed", String(Number(button.dataset.goal) === studyGoalHours));
+    for (const button of document.querySelectorAll("[data-daily-goal]")) button.setAttribute("aria-pressed", String(Number(button.dataset.dailyGoal) === dailyGoalMinutes));
+    const dailyText = dailyGoalText(studyLog, now, dailyGoalMinutes);
+    document.getElementById("daily-goal-text").hidden = !dailyText;
+    document.getElementById("daily-goal-text").textContent = dailyText;
     const best = bestStudyDay(studyLog);
     const month = monthMinutes(studyLog, now);
     const records = document.getElementById("study-records");
@@ -5489,6 +5575,11 @@
     const compare = weekCompareText(studyLog, now);
     document.getElementById("study-compare").hidden = !compare;
     document.getElementById("study-compare").textContent = compare;
+    // Months before your first study are left off, so a new user doesn't see a row of zeros.
+    const allMonths = monthlyTotals(studyLog, now);
+    const months = allMonths.slice(Math.max(0, allMonths.findIndex(({ minutes }) => minutes > 0)));
+    document.getElementById("study-months").hidden = allMonths.every(({ minutes }) => minutes === 0) || months.length < 2;
+    document.getElementById("study-months").textContent = `By month: ${months.map(({ label, minutes }) => `${label} ${shortDuration(minutes)}`).join(" · ")}`;
     const pattern = studyPatternText(studyLog);
     document.getElementById("study-pattern").hidden = !pattern;
     document.getElementById("study-pattern").textContent = pattern;
@@ -5560,11 +5651,14 @@
     const isEvening = hour >= EVENING_START_HOUR || hour < EARLY_MORNING_END / 60;
     const latest = isEvening ? openLatest(withoutHidden(currentSpots(), hiddenSpotIds), now) : null;
     const change = upcomingHoursChange(currentSpots(), now);
+    const first = firstToOpen(withoutHidden(currentSpots(), hiddenSpotIds), now);
+    const firstLine = first ? `<p class="hours-notice first-open"><span><strong>Everything's closed.</strong> First to open: <button class="empty-now-spot" data-focus-spot="${first.spot.id}">${escapeHtml(first.spot.name)}</button>,
+      ${first.time.toDateString() === now.toDateString() ? "" : first.time.getDate() === daysLater(now, 1).getDate() ? "tomorrow " : `${dayNames[first.time.getDay()]} `}${formatTime(first.time.getHours() * 60 + first.time.getMinutes())}.</span></p>` : "";
     const notice = change && change.dateKey !== dismissedHoursNotice
       ? `<p class="hours-notice"><span><strong>Heads up:</strong> ${change.count} ${change.count === 1 ? "spot switches" : "spots switch"} to special hours on ${change.label}. Tap a spot to see its week.</span>
           <button class="notice-dismiss" data-action="dismiss-notice" data-date="${change.dateKey}" aria-label="Dismiss this notice">&times;</button></p>`
       : "";
-    panel.innerHTML = `${notice}<div class="today-row">
+    panel.innerHTML = `${notice}${firstLine}<div class="today-row">
         ${latest ? `<span class="latest-line">Open latest tonight: <strong>${escapeHtml(latest.spot.name)}</strong> · ${latest.text.toLowerCase()}</span>` : ""}
         <span class="today-actions">
           <button class="pick-spot" data-action="pick-spot">Pick a spot for me</button>
@@ -5576,6 +5670,10 @@
   document.getElementById("today-notes").addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!button) return;
+    if (button.dataset.focusSpot) {
+      focusSpot(button.dataset.focusSpot);
+      return;
+    }
     if (button.dataset.action === "dismiss-notice") {
       dismissedHoursNotice = button.dataset.date;
       try { localStorage.setItem("dismissedHoursNotice", dismissedHoursNotice); } catch { /* storage unavailable */ }
@@ -5991,6 +6089,8 @@
     note.hidden = !text;
     note.textContent = text ? `Next exam: ${text}. You've got this.` : "";
     note.classList.toggle("exam-soon", / (today|tomorrow) \(/.test(text));
+    const dayMessage = examDayMessage(exams, now);
+    if (dayMessage) note.textContent = dayMessage;
     const todayKey = dateKeyFor(now);
     document.getElementById("exam-list").innerHTML = [...exams].sort((a, b) => a.date.localeCompare(b.date)).filter((exam) => exam.date >= todayKey).map((exam, index) =>
       `<li><span>${escapeHtml(exam.name)} · ${(() => { const [year, month, day] = exam.date.split("-").map(Number); const date = new Date(year, month - 1, day);
@@ -6056,7 +6156,37 @@
     document.getElementById("notes-count").hidden = !text;
     document.getElementById("notes-count").textContent = text;
   });
+  for (const button of document.querySelectorAll("[data-daily-goal]")) {
+    button.addEventListener("click", () => {
+      dailyGoalMinutes = Number(button.dataset.dailyGoal);
+      writeSetting("dailyGoal", String(dailyGoalMinutes));
+      renderStudyTime();
+    });
+  }
   document.getElementById("auto-next").checked = autoNextSession;
+  document.getElementById("clear-all-reports").addEventListener("click", () => {
+    const reportsBefore = reports;
+    const historyBefore = reportHistory;
+    if (!Object.keys(reports).length && !reportHistory.length) {
+      showToast("You haven't made any reports yet.");
+      return;
+    }
+    reports = {};
+    reportHistory = [];
+    saveReports(reports);
+    saveHistory(reportHistory);
+    render();
+    renderReportCount();
+    showToast("All your reports and report history are cleared.", () => {
+      reports = reportsBefore;
+      reportHistory = historyBefore;
+      saveReports(reports);
+      saveHistory(reportHistory);
+      render();
+      renderReportCount();
+      showToast("Reports are back");
+    });
+  });
   document.getElementById("auto-next").addEventListener("change", (event) => {
     autoNextSession = event.target.checked;
     writeSetting("autoNext", autoNextSession ? "on" : "");
@@ -6502,7 +6632,8 @@
     saveHistory(reportHistory);
     const alternative = level === "packed" ? tryNearbyInstead(spot, spotsOnCampus(withoutHidden(allSpots, hiddenSpotIds), spot.campus ?? "uiuc"), campusClock(spot.campus), reports) : null;
     const suggestion = alternative ? ` Try ${alternative.spot.name}: ${describeDistance(alternative.miles)}, ${openStatus(alternative.spot, campusClock(spot.campus)).text.toLowerCase()}.` : "";
-    showToast(`${reportConfirmation(spot, area, level, saveReports(reports), tags)}.${suggestion}`.replace(/\.\.$/, "."), () => {
+    const milestone = reportMilestoneText(reportHistory.length);
+    showToast(`${reportConfirmation(spot, area, level, saveReports(reports), tags)}.${suggestion}${milestone ? ` ${milestone}` : ""}`.replace(/\.\.$/, "."), () => {
       reports = undoReport(reports, key, previousReport);
       reportHistory = historyBefore;
       saveHistory(reportHistory);
@@ -6583,8 +6714,12 @@
     const code = viewTime ? hourlyCodeAt(cached?.hourly, moment.getTime()) : cached?.code;
     const icon = weather && Number.isFinite(code) ? weatherIconKind(code, isDarkOutside(campus, allSpots, moment)) : null;
     const label = viewTime && weather ? "Forecast then: " : "";
+    const wetAhead = showWeather && !viewTime ? wetHourAhead(cached?.hourly, moment.getTime()) : null;
+    const wetWords = { rain: "Rain", snow: "Snow", storm: "Storms" };
+    const wetClock = wetAhead ? campusClock(campus, new Date(wetAhead.timeMs)) : null;
+    const wetLine = wetAhead && !isWetWeather(cached?.code) ? ` · <span class="wet-ahead">${wetWords[wetAhead.kind]} likely by ${formatTime(wetClock.getHours() * 60)}</span>` : "";
     document.getElementById("outside-note").innerHTML = `${daylightNote(campus, allSpots, moment)}${weather ? ` · ${icon
-      ? `<svg class="weather-icon ${icon}" viewBox="0 0 24 24" aria-hidden="true">${weatherIcons[icon]}</svg>` : ""}${label}${escapeHtml(weather)}` : ""}`;
+      ? `<svg class="weather-icon ${icon}" viewBox="0 0 24 24" aria-hidden="true">${weatherIcons[icon]}</svg>` : ""}${label}${escapeHtml(weather)}` : ""}${wetLine}`;
     if (!showWeather || !navigator.onLine || (cached && Date.now() - cached.time < WEATHER_REFRESH_MS)) return;
     weatherCache[campus] = { ...cached, time: Date.now() };
     const [latitude, longitude] = campusCenter(allSpots, campus);
@@ -6692,6 +6827,15 @@
     const closingLine = document.getElementById("food-closing");
     closingLine.hidden = closing.length === 0;
     closingLine.textContent = closing.length ? `Closing within the hour: ${closing.slice(0, 3).map(({ place, minutes }) => `${place.name} (in ${minutes} min)`).join(", ")}${closing.length > 3 ? `, and ${closing.length - 3} more` : ""}.` : "";
+    const campusPlaces = foodOnCampus(foodPlaces, selectedCampus).filter((place) => !hiddenFoodKeys.includes(foodKeyFor(place)));
+    const modeCounts = foodCountsByMode(campusPlaces, now);
+    const typeCounts = foodCountsByType(foodToShow(campusPlaces, now, foodMode).map(({ place }) => place));
+    const withCount = (button, count) => {
+      button.dataset.label ??= button.textContent.trim();
+      button.innerHTML = `${escapeHtml(button.dataset.label)} <span class="filter-count" aria-label="(${count} ${count === 1 ? "place" : "places"})">${count}</span>`;
+    };
+    for (const button of document.querySelectorAll("[data-food-mode]")) withCount(button, modeCounts[button.dataset.foodMode]);
+    for (const button of document.querySelectorAll("[data-food-type]")) withCount(button, typeCounts[button.dataset.foodType]);
     const soonLine = document.getElementById("food-soon");
     soonLine.hidden = soon.length === 0;
     soonLine.textContent = soon.length ? `Opening within the hour: ${soon.slice(0, 3).map(({ place, minutes }) => `${place.name} (in ${minutes} min)`).join(", ")}${soon.length > 3 ? `, and ${soon.length - 3} more` : ""}.` : "";
@@ -7933,7 +8077,8 @@
     }
     notify("Study session done", `Your session at ${spot.name} is done. Time for a short break.`);
     const today = minutesToday(studyLog, new Date());
-    showToast(cheer ? `Study session done. ${cheer} Time for a short break.` : `Study session done${today ? ` (${formatDuration(today)} today)` : ""}. Time for a short break.`);
+    const dailyDone = dailyGoalMinutes && today >= dailyGoalMinutes && today - (studyLog.at(-1)?.minutes ?? 0) < dailyGoalMinutes ? " Daily goal done!" : "";
+    showToast(cheer ? `Study session done. ${cheer} Time for a short break.` : `Study session done${today ? ` (${formatDuration(today)} today)` : ""}.${dailyDone} Time for a short break.`);
     // Only ask about a spot that's still open, since a report means "right now".
     setSessionPrompt({ kind: openStatus(spot, campusClock(spot.campus)).isOpen !== false ? "checkin" : "break", spotId: spot.id });
   }
@@ -8167,7 +8312,7 @@
 
   // Reset everything this browser has saved, with a chance to undo.
   document.getElementById("reset-data").addEventListener("click", () => {
-    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
+    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
       "hiddenSpots", "foodFavorites", "studyLog", "dismissedHoursNotice", "mapsApp", "studyGoal", "sessionAlerts", "seenTips", "openReminders", "soundChoice", "soundVolume", "soundWithTimer"];
     let saved = {};
     try { saved = Object.fromEntries(keys.map((key) => [key, localStorage.getItem(key)])); keys.forEach((key) => localStorage.removeItem(key)); } catch { /* nothing saved */ }
@@ -8220,7 +8365,7 @@
   // Keyboard shortcuts: "/" searches, f, m, and w open Food, Map, and this week's hours, "?" lists them all, and Escape
   // closes an open spot or leaves the search box.
   const shortcutList = [["/", "Search spots"], ["f", "Open or close Food"], ["m", "Open or close the map"],
-    ["w", "This week's hours for every spot"], ["p", "Pick a spot for me"], ["s", "Open Settings"], ["e", "Add an exam"], ["c", "Show or hide closed spots"], ["a", "Study again (your last session)"], ["n", "Write a note on the open spot"], ["Enter", "In the search box, open the top spot"], ["↑ ↓", "Move between spots (once one is selected)"], ["?", "Show this list"], ["Esc", "Close an open spot, or leave a text box"]];
+    ["w", "This week's hours for every spot"], ["p", "Pick a spot for me"], ["s", "Open Settings"], ["e", "Add an exam"], ["c", "Show or hide closed spots"], ["1–4", "All, then each kind of place"], ["a", "Study again (your last session)"], ["n", "Write a note on the open spot"], ["Enter", "In the search box, open the top spot"], ["↑ ↓", "Move between spots (once one is selected)"], ["?", "Show this list"], ["Esc", "Close an open spot, or leave a text box"]];
   function showShortcuts() {
     document.getElementById("shortcut-list").innerHTML = shortcutList.map(([key, action]) => `<dt><kbd>${escapeHtml(key)}</kbd></dt><dd>${action}</dd>`).join("");
     const dialog = document.getElementById("shortcuts");
@@ -8279,6 +8424,7 @@
         if (box) { box.focus(); box.scrollIntoView({ block: "center" }); } else showToast("Open a spot first, then press n to write a note.");
       },
       c: () => document.querySelector('#spot-list [data-action="toggle-closed"]')?.click(),
+      ...Object.fromEntries([1, 2, 3, 4].map((number) => [String(number), () => document.querySelectorAll("#category-choices button")[number - 1]?.click()])),
       e: () => { const settings = document.getElementById("settings"); settings.open = true; document.getElementById("settings-exams").scrollIntoView({ block: "start" }); document.getElementById("exam-name").focus(); },
       s: () => { const settings = document.getElementById("settings"); settings.open = true; settings.scrollIntoView({ block: "start" }); settings.querySelector("summary").focus(); } };
     if (actions[event.key] && !document.getElementById("shortcuts").open) {
