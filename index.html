@@ -923,6 +923,11 @@
         <button class="offer" data-break-pref="10">10 min</button>
         <button class="offer" data-break-pref="15">15 min</button>
       </div>
+      <div class="custom-goal study-reminder">
+        <label for="study-reminder-time">Remind me to study each day at (while the app is open)</label>
+        <input type="time" id="study-reminder-time">
+        <button class="clear-reports" id="study-reminder-clear" hidden>Turn off the reminder</button>
+      </div>
       <label class="switch-row"><input type="checkbox" id="auto-next"> Start the next study session when a break ends</label>
       <label class="switch-row"><input type="checkbox" id="pause-on-leave"> Pause the timer while I'm in another app or tab</label>
       <label class="switch-row"><input type="checkbox" id="timer-chime"> Play a soft chime when a timer ends</label>
@@ -931,6 +936,7 @@
     </div>
     <div class="setting" id="notes-setting" hidden>
       <span class="offer-filter-label">My notes</span>
+      <button class="clear-reports" id="copy-all-notes">Copy all my notes</button>
       <ul class="recent-sessions" id="notes-list"></ul>
     </div>
     <div class="setting" id="ratings-setting" hidden>
@@ -5376,7 +5382,8 @@
   function cleanExams(saved) {
     return Array.isArray(saved) ? saved.filter((exam) => exam && typeof exam.name === "string" && exam.name.trim() && /^\d{4}-\d{2}-\d{2}$/.test(exam.date ?? ""))
       .map((exam) => ({ name: exam.name.trim().slice(0, 40), date: exam.date, ...(/^\d{2}:\d{2}$/.test(exam.time ?? "") ? { time: exam.time } : {}),
-        ...(typeof exam.place === "string" && exam.place.trim() ? { place: exam.place.trim().slice(0, 40) } : {}) })) : [];
+        ...(typeof exam.place === "string" && exam.place.trim() ? { place: exam.place.trim().slice(0, 40) } : {}),
+        ...(Number.isInteger(exam.goalHours) && exam.goalHours >= 1 && exam.goalHours <= 200 ? { goalHours: exam.goalHours } : {}) })) : [];
   }
   // An exam moved to a new date (kept in date order), or null when the date isn't valid.
   function changeExamDate(exams, name, oldDate, newDate) {
@@ -5683,6 +5690,45 @@
     return `${parts.length > 2 ? `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1)}` : parts.join(" and ")}.`;
   }
 
+  // An exam with a study goal in whole hours (1 to 200), or without one when hours is 0 or blank. null if not valid.
+  function setExamGoal(exams, name, date, hours) {
+    const value = String(hours ?? "").trim();
+    const goal = value === "" || value === "0" ? 0 : Number(value);
+    if (goal !== 0 && !(Number.isInteger(goal) && goal >= 1 && goal <= 200)) return null;
+    return exams.map((exam) => {
+      if (exam.name !== name || exam.date !== date) return exam;
+      const { goalHours: _old, ...rest } = exam;
+      return goal ? { ...rest, goalHours: goal } : rest;
+    });
+  }
+  // "3 h 20 min of 10 h" toward an exam's study goal, as { text, percent }, or null without a goal.
+  function examGoalProgress(exam, log) {
+    if (!exam.goalHours) return null;
+    const minutes = examStudyMinutes(exam, log);
+    return { text: `${formatDuration(minutes)} of ${exam.goalHours} h`, percent: Math.min(100, Math.round(minutes / (exam.goalHours * 60) * 100)) };
+  }
+
+  // "2 more 25 min sessions reach today's goal." or "" when there's no goal or it's met.
+  function sessionsToGoalText(log, now, goalMinutes, sessionMinutes) {
+    const left = goalMinutes - minutesToday(log, now);
+    if (!goalMinutes || left <= 0 || !sessionMinutes) return "";
+    const count = Math.ceil(left / sessionMinutes);
+    return `${count} more ${formatDuration(sessionMinutes)} ${count === 1 ? "session reaches" : "sessions reach"} today's goal.`;
+  }
+
+  // Spots you've never logged study time at.
+  function spotsNeverStudied(spots, log) {
+    const studied = new Set(log.map((entry) => entry.spotId));
+    return spots.filter((spot) => !studied.has(spot.id));
+  }
+
+  // Whether the daily study reminder ("HH:MM") is due now: the time has passed today and it hasn't fired today.
+  function studyReminderDue(time, now, lastFiredDay) {
+    if (!/^\d{2}:\d{2}$/.test(time ?? "")) return false;
+    const [hours, minutes] = time.split(":").map(Number);
+    return now.getHours() * 60 + now.getMinutes() >= hours * 60 + minutes && lastFiredDay !== dateKeyFor(now);
+  }
+
   // Food places that are closed now but open within the next `within` minutes, soonest first: [{ place, minutes }].
   function foodOpeningSoon(places, now, within = 60) {
     const minutesNow = now.getHours() * 60 + now.getMinutes();
@@ -5857,9 +5903,10 @@
 
   // Every spot's hours for the next 7 days, for one table: { days: ["Today", "Tue 24", ...], rows: [{ spot, cells }] }.
   // Each cell is { text, state } with state "open", "closed", or "tbd" (hours not posted).
-  function weekTable(spots, now) {
+  // startsToday false (for next week) labels the first column by its day instead of "Today".
+  function weekTable(spots, now, startsToday = true) {
     const dates = [0, 1, 2, 3, 4, 5, 6].map((daysAhead) => daysLater(now, daysAhead));
-    const days = dates.map((date, index) => (index === 0 ? "Today" : `${dayNames[date.getDay()]} ${date.getDate()}`));
+    const days = dates.map((date, index) => (index === 0 && startsToday ? "Today" : `${dayNames[date.getDay()]} ${date.getDate()}`));
     const rows = spots.map((spot) => ({ spot, cells: dates.map((date) => {
       const hours = hoursOn(spot, date);
       if (hours === HOURS_UNCONFIRMED) return { text: "TBD", state: "tbd" };
@@ -6076,6 +6123,7 @@
   let recentSpotIds = loadList("recentSpots", (saved) => saved.filter((id) => allSpots.some((spot) => spot.id === id)));
   // Your own 1 to 5 star ratings of spots, kept on this device.
   const leaveTimers = new Map();
+  let weekTableNext = false;
   const nextWeekSpotIds = new Set();
   // When each note (spot id or food key) was last edited, for "Edited 3 days ago".
   let noteTimes = (() => { try { const saved = JSON.parse(localStorage.getItem("noteTimes") || "{}"); return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {}; } catch { return {}; } })();
@@ -6178,7 +6226,7 @@
     const customDaily = dailyGoalMinutes && ![60, 120, 180, 240].includes(dailyGoalMinutes);
     document.getElementById("daily-goal-custom").setAttribute("aria-pressed", String(customDaily));
     document.getElementById("daily-goal-custom").textContent = customDaily ? formatDuration(dailyGoalMinutes) : "Other";
-    const dailyText = dailyGoalText(studyLog, now, dailyGoalMinutes);
+    const dailyText = `${dailyGoalText(studyLog, now, dailyGoalMinutes)}${sessionsToGoalText(studyLog, now, dailyGoalMinutes, usualMinutes ?? 25) ? ` ${sessionsToGoalText(studyLog, now, dailyGoalMinutes, usualMinutes ?? 25)}` : ""}`;
     document.getElementById("daily-goal-text").hidden = !dailyText;
     const dailyBox = document.getElementById("daily-goal-progress");
     const dailyPercent = dailyGoalPercent(studyLog, now, dailyGoalMinutes);
@@ -6237,7 +6285,7 @@
     const calendar = studyCalendar(studyLog, now);
     const calendarBox = document.getElementById("study-calendar");
     calendarBox.hidden = calendar.every((week) => week.every(({ minutes }) => minutes === 0));
-    calendarBox.innerHTML = calendarBox.hidden ? "" : `<p class="offer-filter-label">Last 5 weeks · ${formatDuration(calendar.flat().reduce((total, { minutes }) => total + minutes, 0))}</p><div class="calendar-grid" role="img"
+    calendarBox.innerHTML = calendarBox.hidden ? "" : `<p class="offer-filter-label">Last 5 weeks · ${formatDuration(calendar.flat().reduce((total, { minutes }) => total + minutes, 0))}${studyStreak(studyLog, now) >= 2 ? ` · ${studyStreak(studyLog, now)}-day streak` : ""}</p><div class="calendar-grid" role="img"
       aria-label="Study time each day over the last five weeks">${dayNames.map((name) => `<span class="calendar-day">${name[0]}</span>`).join("")}${calendar.flat()
       .map(({ date, minutes }) => date > now ? `<span class="calendar-cell future"></span>` : `<button class="calendar-cell level-${studyLevel(minutes)}${dateKeyFor(date) === dateKeyFor(now) ? " today" : ""}" data-calendar-day="${dateKeyFor(date)}"
         aria-label="${monthNames[date.getMonth()]} ${date.getDate()}: ${minutes ? formatDuration(minutes) : "no study"}" title="${monthNames[date.getMonth()]} ${date.getDate()}: ${minutes ? formatDuration(minutes) : "no study"}"></button>`).join("")}</div>
@@ -6307,6 +6355,7 @@
         <span class="today-actions">
           <button class="pick-spot" data-action="pick-spot">Pick a spot for me</button>
           ${favoriteIds.some((id) => currentSpots().some((spot) => spot.id === id)) ? `<button class="pick-spot" data-action="pick-favorite">From my favorites</button>` : ""}
+          ${studyLog.length && spotsNeverStudied(currentSpots(), studyLog).length ? `<button class="pick-spot" data-action="pick-new">Somewhere new</button>` : ""}
           <button class="pick-spot" data-action="share-status">Share what's open</button>
         </span>
       </div>`;
@@ -6341,18 +6390,22 @@
     }
     pickedSpotIds = [];
     pickFavoritesOnly = button.dataset.action === "pick-favorite";
+    pickNewOnly = button.dataset.action === "pick-new";
     pickSpot();
   });
 
   // Picks a spot, skipping ones already offered this round, and offers "Another" on the toast.
   let pickedSpotIds = [];
   let pickFavoritesOnly = false;
+  // "Somewhere new" picks only from spots you've never logged study time at.
+  let pickNewOnly = false;
   function pickSpot() {
     const now = campusNow();
     const wet = showWeather && isWetWeather(weatherCache[selectedCampus]?.code);
     // Only spots open for another hour can be picked, so those are the ones "Another" cycles through.
     // Spots you rated 1 or 2 stars are skipped unless they're all that's left.
-    const { spots: candidates, fitsUsual } = pickCandidates(withoutLowRated(spotsMatchingNow(now).filter((spot) => !pickFavoritesOnly || favoriteIds.includes(spot.id)), spotRatings), now, usualMinutes);
+    const { spots: candidates, fitsUsual } = pickCandidates(withoutLowRated(spotsMatchingNow(now).filter((spot) => (!pickFavoritesOnly || favoriteIds.includes(spot.id))
+      && (!pickNewOnly || spotsNeverStudied([spot], studyLog).length)), spotRatings), now, usualMinutes);
     // Once every candidate has been offered, a new round starts.
     if (candidates.every((spot) => pickedSpotIds.includes(spot.id))) pickedSpotIds = [];
     const pick = pickSpotForMe(spotsForAnotherPick(candidates, pickedSpotIds), now, reports, favoriteIds, lastKnownLocation, wet, spotRatings, reportHistory);
@@ -6368,7 +6421,7 @@
     card?.classList.add("picked");
     setTimeout(() => card?.classList.remove("picked"), 4000);
     pickedSpotIds = [...pickedSpotIds, pick.spot.id];
-    const topNote = `${pick.spot.id === topSpotId(studyLog) ? " · your top spot" : ""}${fitsUsual ? ` · open for your usual ${formatDuration(usualMinutes)}` : ""}`;
+    const topNote = `${pickNewOnly ? " · somewhere you haven't studied yet" : ""}${pick.spot.id === topSpotId(studyLog) ? " · your top spot" : ""}${fitsUsual ? ` · open for your usual ${formatDuration(usualMinutes)}` : ""}`;
     showToast(`Try ${pick.spot.name}: ${pick.reason}${topNote}`, candidates.length > 1 ? pickSpot : null, "Another");
   }
 
@@ -6808,6 +6861,11 @@
       document.body.classList.remove("printing-week");
       return;
     }
+    if (event.target.closest("[data-week-next]")) {
+      weekTableNext = !weekTableNext;
+      renderWeekTable();
+      return;
+    }
     if (event.target.closest("[data-share-week]")) shareText(weekTableText(withoutHidden(currentSpots(), hiddenSpotIds), campusNow(), campuses[selectedCampus]));
   });
   for (const id of ["empty-now", "week-table"]) {
@@ -6832,8 +6890,9 @@
     const todayKey = dateKeyFor(now);
     document.getElementById("exam-list").innerHTML = [...exams].sort((a, b) => a.date.localeCompare(b.date)).filter((exam) => exam.date >= todayKey).map((exam, index) =>
       `<li><span>${escapeHtml(exam.name)} · ${(() => { const [year, month, day] = exam.date.split("-").map(Number); const date = new Date(year, month - 1, day);
-        return `${dayNames[date.getDay()]}, ${monthNames[date.getMonth()]} ${date.getDate()}${exam.time ? `, ${formatTime(Number(exam.time.slice(0, 2)) * 60 + Number(exam.time.slice(3)))}` : ""}${exam.place ? `, ${escapeHtml(exam.place)}` : ""}`; })()} · <strong class="${examDaysText(exam.date, now) === "Today" || examDaysText(exam.date, now) === "Tomorrow" ? "exam-close" : ""}">${examDaysText(exam.date, now)}</strong>${examStudyMinutes(exam, studyLog) ? ` · ${formatDuration(examStudyMinutes(exam, studyLog))} studied over ${examStudyDays(exam, studyLog)} ${examStudyDays(exam, studyLog) === 1 ? "day" : "days"}` : ""}</span><span class="exam-actions"><button class="clear-reports" data-exam-calendar="${escapeHtml(exam.name)}|${exam.date}">Calendar</button>
+        return `${dayNames[date.getDay()]}, ${monthNames[date.getMonth()]} ${date.getDate()}${exam.time ? `, ${formatTime(Number(exam.time.slice(0, 2)) * 60 + Number(exam.time.slice(3)))}` : ""}${exam.place ? `, ${escapeHtml(exam.place)}` : ""}`; })()} · <strong class="${examDaysText(exam.date, now) === "Today" || examDaysText(exam.date, now) === "Tomorrow" ? "exam-close" : ""}">${examDaysText(exam.date, now)}</strong>${examGoalProgress(exam, studyLog) ? ` · goal: ${examGoalProgress(exam, studyLog).text} (${examGoalProgress(exam, studyLog).percent}%)` : examStudyMinutes(exam, studyLog) ? ` · ${formatDuration(examStudyMinutes(exam, studyLog))} studied over ${examStudyDays(exam, studyLog)} ${examStudyDays(exam, studyLog) === 1 ? "day" : "days"}` : ""}</span><span class="exam-actions"><button class="clear-reports" data-exam-calendar="${escapeHtml(exam.name)}|${exam.date}">Calendar</button>
         <button class="clear-reports" data-study-exam="${escapeHtml(exam.name)}">Study for this</button>
+        <button class="clear-reports" data-goal-exam="${escapeHtml(exam.name)}|${exam.date}">${exam.goalHours ? "Change goal" : "Set a goal"}</button>
         <button class="clear-reports" data-rename-exam="${escapeHtml(exam.name)}|${exam.date}">Rename</button>
         <button class="clear-reports" data-change-exam="${escapeHtml(exam.name)}|${exam.date}">Change date</button>
         <button class="clear-reports" data-share-exam="${escapeHtml(exam.name)}|${exam.date}">Share</button>
@@ -7001,6 +7060,39 @@
       showToast(breakPreference ? `Breaks will suggest ${breakPreference} minutes.` : "Breaks suggest 5 minutes, and 15 after every fourth session.");
     });
   }
+  // A daily reminder to study at a chosen time, checked every half minute while the page is open.
+  const reminderBox = document.getElementById("study-reminder-time");
+  reminderBox.value = readSetting("studyReminder", "");
+  document.getElementById("study-reminder-clear").hidden = !reminderBox.value;
+  reminderBox.addEventListener("change", () => {
+    writeSetting("studyReminder", reminderBox.value);
+    // Setting a time already past today shouldn't fire right away, so today counts as done.
+    if (reminderBox.value) writeSetting("studyReminderDay", studyReminderDue(reminderBox.value, new Date(), "") ? dateKeyFor(new Date()) : "");
+    document.getElementById("study-reminder-clear").hidden = !reminderBox.value;
+    if (reminderBox.value) {
+      const [hours, minutes] = reminderBox.value.split(":").map(Number);
+      showToast(`You'll get a reminder at ${formatTime(hours * 60 + minutes)} each day while the app is open.`);
+    }
+  });
+  document.getElementById("study-reminder-clear").addEventListener("click", () => {
+    reminderBox.value = "";
+    writeSetting("studyReminder", "");
+    document.getElementById("study-reminder-clear").hidden = true;
+    showToast("Study reminder turned off.");
+  });
+  setInterval(() => {
+    const time = readSetting("studyReminder", "");
+    if (!studyReminderDue(time, new Date(), readSetting("studyReminderDay", ""))) return;
+    writeSetting("studyReminderDay", dateKeyFor(new Date()));
+    if (studySession) return;
+    notify("Time to study", "Your daily study reminder.");
+    showToast("Time to study. Want a spot?", () => {
+      pickedSpotIds = [];
+      pickFavoritesOnly = false;
+      pickNewOnly = false;
+      pickSpot();
+    }, "Pick a spot");
+  }, 30000);
   document.getElementById("always-closed").checked = alwaysShowClosed;
   document.getElementById("always-closed").addEventListener("change", (event) => {
     alwaysShowClosed = event.target.checked;
@@ -7112,6 +7204,11 @@
     document.getElementById("settings").open = false;
     goToSpot(button.dataset.openRated);
   });
+  document.getElementById("copy-all-notes").addEventListener("click", () => {
+    const text = notesText(spotNotes, foodNotes, allSpots, spotRatings, foodRatings);
+    navigator.clipboard?.writeText(text).then(() => showToast("All your notes are copied."), () => showToast("Couldn't copy here. Use Download my notes in Backup instead."))
+      ?? showToast("Couldn't copy here. Use Download my notes in Backup instead.");
+  });
   document.getElementById("notes-list").addEventListener("click", (event) => {
     const button = event.target.closest("[data-open-note]");
     if (!button) return;
@@ -7165,6 +7262,45 @@
     showToast(`Opening it adds ${upcoming.length} exams to your calendar.`);
   });
   document.getElementById("exam-list").addEventListener("click", (event) => {
+    const goalButton = event.target.closest("[data-goal-exam]");
+    if (goalButton) {
+      // Hours to study for this exam; blank or 0 removes the goal. Enter or leaving the box saves, Esc cancels.
+      const value = goalButton.dataset.goalExam;
+      const [name, date] = [value.slice(0, value.lastIndexOf("|")), value.slice(-10)];
+      const exam = exams.find((item) => item.name === name && item.date === date);
+      const row = goalButton.closest("li");
+      if (!exam || row.querySelector("input")) return;
+      const box = document.createElement("input");
+      box.type = "number";
+      box.min = "0";
+      box.max = "200";
+      box.inputMode = "numeric";
+      box.placeholder = "Hours to study";
+      box.value = exam.goalHours ? String(exam.goalHours) : "";
+      box.className = "session-task";
+      box.setAttribute("aria-label", `Hours to study for ${name} (blank for no goal)`);
+      row.querySelector("span").replaceWith(box);
+      box.focus();
+      let done = false;
+      const finish = (save) => {
+        if (done) return;
+        done = true;
+        const changed = save ? setExamGoal(exams, name, date, box.value) : null;
+        if (save && !changed) showToast("Use a whole number of hours from 1 to 200, or leave it blank.");
+        if (changed) {
+          exams = changed;
+          saveList("exams", exams);
+          showToast(Number(box.value) ? `Goal set: ${Number(box.value)} h for ${name}.` : `Goal removed for ${name}.`);
+        }
+        renderExams();
+      };
+      box.addEventListener("keydown", (keyEvent) => {
+        if (keyEvent.key === "Enter") finish(true);
+        if (keyEvent.key === "Escape") { keyEvent.stopPropagation(); finish(false); }
+      });
+      box.addEventListener("blur", () => finish(true));
+      return;
+    }
     const renameButton = event.target.closest("[data-rename-exam]");
     if (renameButton) {
       const value = renameButton.dataset.renameExam;
@@ -7284,16 +7420,18 @@
     document.getElementById("week-toggle").textContent = `This week's hours at ${campuses[selectedCampus]}`;
     const box = document.getElementById("week-table");
     if (box.hidden) return;
-    const { days, rows } = weekTable(favoritesFirst(withoutHidden(currentSpots(), hiddenSpotIds), favoriteIds), campusNow());
-    box.innerHTML = `<p class="week-scroll-note">Swipe the table sideways for more days.</p><table class="week-table"><caption class="visually-hidden">Hours for the next 7 days</caption>
+    const tableStart = weekTableNext ? daysLater(campusNow(), 7) : campusNow();
+    const { days, rows } = weekTable(favoritesFirst(withoutHidden(currentSpots(), hiddenSpotIds), favoriteIds), tableStart, !weekTableNext);
+    box.innerHTML = `<p class="week-scroll-note">Swipe the table sideways for more days.</p><table class="week-table"><caption class="visually-hidden">${weekTableNext ? "Hours for next week" : "Hours for the next 7 days"}</caption>
       <thead><tr><th scope="col">Spot</th>${days.map((day, index) => `<th scope="col"${index === 0 ? ' class="wk-today"' : ""}>${day}</th>`).join("")}</tr></thead>
       <tbody>${rows.map(({ spot, cells }) => `<tr><th scope="row"><button class="week-spot" data-focus-spot="${spot.id}">${favoriteIds.includes(spot.id) ? `<span aria-label="Favorite: ">★ </span>` : ""}${escapeHtml(spot.name)}</button></th>${cells
         .map(({ text, state }, index) => {
           // Open past midnight is in bold, for late-night planning.
-          const hours = hoursOn(spot, daysLater(campusNow(), index));
+          const hours = hoursOn(spot, daysLater(tableStart, index));
           const late = Array.isArray(hours) && hours[1] >= h(24);
           return `<td class="wk-${state}${index === 0 ? " wk-today" : ""}${late ? " wk-late" : ""}">${text}</td>`;
         }).join("")}</tr>`).join("")}</tbody></table>
+      <button class="clear-reports share-week" data-week-next>${weekTableNext ? "Back to this week" : "Show next week"}</button>
       <button class="clear-reports share-week" data-share-week>Share this table</button>
       <button class="clear-reports share-week" data-print-week>Print this table</button>
       <p class="week-key"><span class="wk-open">Green</span>: open · <span class="wk-closed">Red</span>: closed · <span class="wk-tbd">TBD</span>: hours not posted yet · Shaded: today · <strong>Bold</strong>: open past midnight · Tap a name to open it</p>`;
@@ -7631,12 +7769,19 @@
       // Moving spots mid-session keeps the time left; the session is logged at the new spot.
       const spot = allSpots.find((studySpot) => studySpot.id === button.dataset.spot);
       if (!studySession || !spot) return;
+      const fromSpotId = studySession.spotId;
       studySession = { ...studySession, spotId: spot.id, closingWarned: false };
       saveSession(studySession);
       rememberLastSpot(spot.id);
       expandedSpotId = null;
       updateSessionBanner();
-      showToast(`Your timer moved to ${spot.name}.`);
+      showToast(`Your timer moved to ${spot.name}.`, () => {
+        if (!studySession) return;
+        studySession = { ...studySession, spotId: fromSpotId };
+        saveSession(studySession);
+        updateSessionBanner();
+        render();
+      });
     } else if (button.dataset.action === "toggle-next-week") {
       if (nextWeekSpotIds.has(button.dataset.spot)) nextWeekSpotIds.delete(button.dataset.spot);
       else nextWeekSpotIds.add(button.dataset.spot);
@@ -8032,7 +8177,7 @@
     for (const { place } of results) {
       L.marker(place.location, { title: place.name, alt: place.name, icon: L.divIcon({ className: "", html: `<span class="map-pin food${foodFavoriteKeys.includes(foodKeyFor(place)) ? " starred" : ""}"></span>`, iconSize: [12, 12], iconAnchor: [6, 6] }) })
         .bindPopup(`<strong>${escapeHtml(place.name)}</strong>${foodRatings[foodKeyFor(place)] ? ` <span class="rating-inline" aria-label="You rated it ${foodRatings[foodKeyFor(place)]} stars">${"★".repeat(foodRatings[foodKeyFor(place)])}</span>` : ""}<br>${place.kind}<br>${foodStatus(place, now).text}<br>${
-          noteSnippet(foodNotes[foodKeyFor(place)]) ? `<span class="popup-note">Your note: ${escapeHtml(noteSnippet(foodNotes[foodKeyFor(place)]))}</span><br>` : ""}${walkLink(place.name, place.location, "popup-walk", mapsApp)}`)
+          noteSnippet(foodNotes[foodKeyFor(place)]) ? `<span class="popup-note">Your note: ${escapeHtml(noteSnippet(foodNotes[foodKeyFor(place)]))}</span><br>` : ""}${walkLink(place.name, place.location, "popup-walk", mapsApp)}<button class="clear-reports popup-details" data-popup-food="${escapeHtml(foodKeyFor(place))}">Open in Food</button>`)
         .addTo(foodPinLayer);
     }
   }
@@ -8061,7 +8206,8 @@
           noteSnippet(spotNotes[spot.id]) ? `<span class="popup-note">Your note: ${escapeHtml(noteSnippet(spotNotes[spot.id]))}</span><br>` : ""}${walkLink(spot.name, spot.location, "popup-walk", mapsApp)}${
           status.isOpen === true && !viewTime ? `<span class="popup-levels">${Object.entries(busynessLabels).map(([level, label]) =>
             `<button class="here-level ${level}" data-popup-level="${level}" data-spot="${spot.id}">${label}</button>`).join("")}</span>` : ""}
-          <button class="clear-reports popup-details" data-popup-details="${spot.id}">Details</button>`);
+          <button class="clear-reports popup-details" data-popup-details="${spot.id}">Details</button>${status.isOpen === true && !viewTime && !studySession
+            ? `<button class="clear-reports popup-details" data-popup-start="${spot.id}">Start ${formatDuration(usualMinutes ?? 25)} timer here</button>` : ""}`);
     }
   }
 
@@ -8139,6 +8285,18 @@
     // Report buttons inside a spot's pop-up. Leaflet stops clicks inside pop-ups from bubbling, so this listens on the way
     // down (capture), which also covers pop-ups redrawn by the minute refresh.
     mapElement.addEventListener("click", (event) => {
+      const start = event.target.closest("[data-popup-start]");
+      if (start) {
+        spotMap.closePopup();
+        startSession(start.dataset.popupStart, usualMinutes ?? 25);
+        return;
+      }
+      const foodOpen = event.target.closest("[data-popup-food]");
+      if (foodOpen) {
+        spotMap.closePopup();
+        openFoodPlace(foodOpen.dataset.popupFood);
+        return;
+      }
       const details = event.target.closest("[data-popup-details]");
       if (details) {
         spotMap.closePopup();
@@ -9790,7 +9948,7 @@
 
   // Reset everything this browser has saved, with a chance to undo.
   document.getElementById("reset-data").addEventListener("click", () => {
-    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "cardFood", "lastBackupNudge", "foodFrom", "motion", "examNote", "lastMonthRecap", "ratings", "foodRatings", "alwaysClosed", "walkPace", "nudgeDismissed", "noteTimes", "pauseOnLeave", "timerChime", "recentSpots", "foodPrefs", "sortMode", "breakPref", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
+    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "cardFood", "lastBackupNudge", "foodFrom", "motion", "examNote", "lastMonthRecap", "ratings", "foodRatings", "alwaysClosed", "walkPace", "nudgeDismissed", "noteTimes", "pauseOnLeave", "timerChime", "recentSpots", "foodPrefs", "sortMode", "breakPref", "studyReminder", "studyReminderDay", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
       "hiddenSpots", "foodFavorites", "studyLog", "dismissedHoursNotice", "mapsApp", "studyGoal", "sessionAlerts", "seenTips", "openReminders", "soundChoice", "soundVolume", "soundWithTimer"];
     let saved = {};
     try { saved = Object.fromEntries(keys.map((key) => [key, localStorage.getItem(key)])); keys.forEach((key) => localStorage.removeItem(key)); } catch { /* nothing saved */ }
