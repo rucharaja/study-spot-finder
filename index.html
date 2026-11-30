@@ -588,6 +588,7 @@
 </head>
 <body>
 <a class="skip-link" href="#spot-list">Skip to the spot list</a>
+<a class="skip-link" href="#settings" id="skip-settings">Skip to Settings</a>
 <header>
   <div class="header-inner">
     <div>
@@ -737,6 +738,7 @@
       <button class="offer" id="food-top-rated" aria-pressed="false">Top rated first</button>
       <button class="offer" id="food-starred-only" aria-pressed="false">Starred only</button>
       <button class="offer" id="food-notes-only" aria-pressed="false">My notes</button>
+      <button class="offer" id="food-rated-only" aria-pressed="false">Rated 4+</button>
       <label class="food-from-label">Distance from <select id="food-from" class="food-from"></select></label>
     </div>
     <div class="closest-result" id="food-location-result" role="status"></div>
@@ -837,6 +839,7 @@
       <button class="offer" id="download-notes">Download my notes</button>
       <p class="map-note" id="notes-count" hidden></p>
       <button class="offer" id="download-sessions">Download my study sessions (spreadsheet)</button>
+      <button class="offer" id="sessions-calendar">Add my study sessions to my calendar</button>
       <textarea id="backup-code" rows="3" aria-label="Backup code to restore" placeholder="Paste a backup code here"></textarea>
       <button class="offer" id="restore-backup">Restore from code</button>
       <button class="offer" id="restore-file-button">Restore from a file</button>
@@ -902,6 +905,9 @@
         <button class="offer" id="custom-daily-save">Set goal</button>
         <p class="location-problem" id="custom-daily-error" role="alert" hidden>Pick from 0.5 to 12 hours, in half hours.</p>
       </div>
+      <div class="goal-progress" id="daily-goal-progress" hidden>
+        <div class="goal-bar" role="progressbar" aria-labelledby="daily-goal-text" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+      </div>
       <p class="map-note" id="daily-goal-text" hidden></p>
       <div class="goal-progress" id="goal-progress" hidden>
         <div class="goal-bar" role="progressbar" aria-labelledby="goal-text" aria-valuemin="0" aria-valuemax="100"><span></span></div>
@@ -947,6 +953,7 @@
       <p class="location-problem" id="exam-error" role="alert" hidden>Add a name and a date.</p>
       <ul class="recent-sessions" id="exam-list"></ul>
       <button class="clear-reports" id="all-exams-calendar" hidden>Add all exams to my calendar</button>
+      <button class="clear-reports" id="share-exams" hidden>Share my exams</button>
       <p class="map-note" id="past-exams" hidden></p>
       <button class="clear-reports" id="clear-past-exams" hidden>Clear past exams</button>
     </div>
@@ -5586,6 +5593,55 @@
     return Number.isFinite(hours) && hours >= 0.5 && hours <= 12 && Number.isInteger(hours * 2) ? hours * 60 : null;
   }
 
+  // A logged session with a new length (1 to 600 minutes), or null when the length isn't valid.
+  function changeSessionLength(log, endTime, minutes) {
+    const length = Number(minutes);
+    if (!Number.isInteger(length) || length < 1 || length > 600) return null;
+    return log.map((entry) => (entry.endTime === endTime ? { ...entry, minutes: length } : entry));
+  }
+
+  // All upcoming exams as one message, soonest first, with study time logged for each.
+  function examsShareText(exams, log, now) {
+    const upcoming = exams.filter((exam) => exam.date >= dateKeyFor(now)).sort((a, b) => a.date.localeCompare(b.date));
+    if (!upcoming.length) return "";
+    return ["My exams:", ...upcoming.map((exam) => {
+      const studied = examStudyMinutes(exam, log);
+      return `${exam.name}: ${examDaysText(exam.date, now).toLowerCase()}${studied ? `, ${formatDuration(studied)} studied` : ""}`;
+    })].join("\n");
+  }
+
+  // Ideas for a short break, one per break in turn.
+  const breakTips = ["Stand up and stretch your back and shoulders.", "Drink some water.", "Look at something far away for 20 seconds to rest your eyes.",
+    "Take a short walk, even just down the hall.", "Roll your neck and wrists slowly.", "Step outside for some fresh air if you can."];
+  function breakTip(index) {
+    return breakTips[((index % breakTips.length) + breakTips.length) % breakTips.length];
+  }
+
+  // Your logged study sessions as calendar events (in UTC), so they can be added to a calendar app.
+  function sessionsCalendarFile(log, spots, stampTime = new Date()) {
+    const utc = (date) => date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+    const text = (value) => value.replace(/[\\;,]/g, (character) => `\\${character}`);
+    const events = log.flatMap((entry) => {
+      const spot = spots.find((item) => item.id === entry.spotId);
+      const end = new Date(entry.endTime);
+      const start = new Date(entry.endTime - entry.minutes * 60000);
+      return ["BEGIN:VEVENT", `UID:session-${entry.endTime}@study-spot-finder`, `DTSTAMP:${utc(stampTime)}`, `DTSTART:${utc(start)}`, `DTEND:${utc(end)}`,
+        `SUMMARY:${text(entry.task ? `Study: ${entry.task}` : "Study session")}`, `LOCATION:${text(spot?.name ?? "Study spot")}`, "END:VEVENT"];
+    });
+    return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Study Spot Finder//EN", ...events, "END:VCALENDAR", ""].join("\r\n");
+  }
+
+  // Today's progress toward the daily goal, 0 to 100.
+  function dailyGoalPercent(log, now, goalMinutes) {
+    return goalMinutes ? Math.min(100, Math.round(minutesToday(log, now) / goalMinutes * 100)) : 0;
+  }
+
+  // Spots without the ones you rated 1 or 2 stars, unless that would leave none.
+  function withoutLowRated(spots, ratings) {
+    const kept = spots.filter((spot) => !(ratings[spot.id] <= 2));
+    return kept.length ? kept : spots;
+  }
+
   // Food places that are closed now but open within the next `within` minutes, soonest first: [{ place, minutes }].
   function foodOpeningSoon(places, now, within = 60) {
     const minutesNow = now.getHours() * 60 + now.getMinutes();
@@ -5979,6 +6035,7 @@
   let recentSpotIds = loadList("recentSpots", (saved) => saved.filter((id) => allSpots.some((spot) => spot.id === id)));
   // Your own 1 to 5 star ratings of spots, kept on this device.
   const leaveTimers = new Map();
+  const nextWeekSpotIds = new Set();
   // When each note (spot id or food key) was last edited, for "Edited 3 days ago".
   let noteTimes = (() => { try { const saved = JSON.parse(localStorage.getItem("noteTimes") || "{}"); return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {}; } catch { return {}; } })();
   function stampNote(key, text) {
@@ -6080,6 +6137,12 @@
     document.getElementById("daily-goal-custom").textContent = customDaily ? formatDuration(dailyGoalMinutes) : "Other";
     const dailyText = dailyGoalText(studyLog, now, dailyGoalMinutes);
     document.getElementById("daily-goal-text").hidden = !dailyText;
+    const dailyBox = document.getElementById("daily-goal-progress");
+    const dailyPercent = dailyGoalPercent(studyLog, now, dailyGoalMinutes);
+    dailyBox.hidden = !dailyGoalMinutes;
+    dailyBox.querySelector(".goal-bar").setAttribute("aria-valuenow", String(dailyPercent));
+    dailyBox.querySelector(".goal-bar span").style.width = `${dailyPercent}%`;
+    dailyBox.classList.toggle("reached", dailyPercent >= 100);
     document.getElementById("daily-goal-text").textContent = dailyText;
     const best = bestStudyDay(studyLog);
     const month = monthMinutes(studyLog, now);
@@ -6150,7 +6213,8 @@
       const ended = new Date(endTime);
       const spotId = studyLog.find((entry) => entry.endTime === endTime)?.spotId;
       return `<li><span>${task ? `${escapeHtml(task)} · ` : ""}<button class="link-button" data-open-session-spot="${spotId}">${escapeHtml(spotName)}</button> · ${formatDuration(minutes)} · ${formatTime(ended.getHours() * 60 + ended.getMinutes())}</span>
-        <span class="exam-actions"><button class="clear-reports" data-rename-session="${endTime}" aria-label="Rename what you worked on, ${escapeHtml(spotName)}, ${formatDuration(minutes)}">Rename</button>
+        <span class="exam-actions"><button class="clear-reports" data-length-session="${endTime}" aria-label="Change the length of ${escapeHtml(spotName)}, ${formatDuration(minutes)}">Length</button>
+        <button class="clear-reports" data-rename-session="${endTime}" aria-label="Rename what you worked on, ${escapeHtml(spotName)}, ${formatDuration(minutes)}">Rename</button>
         <button class="clear-reports" data-again-session="${endTime}" aria-label="Study again at ${escapeHtml(spotName)}, ${formatDuration(minutes)}">Again</button>
         <button class="clear-reports" data-remove-session="${endTime}" aria-label="Remove ${escapeHtml(spotName)}, ${formatDuration(minutes)}">Remove</button></span></li>`;
     }).join("")}`).join("");
@@ -6242,7 +6306,8 @@
     const now = campusNow();
     const wet = showWeather && isWetWeather(weatherCache[selectedCampus]?.code);
     // Only spots open for another hour can be picked, so those are the ones "Another" cycles through.
-    const { spots: candidates, fitsUsual } = pickCandidates(spotsMatchingNow(now).filter((spot) => !pickFavoritesOnly || favoriteIds.includes(spot.id)), now, usualMinutes);
+    // Spots you rated 1 or 2 stars are skipped unless they're all that's left.
+    const { spots: candidates, fitsUsual } = pickCandidates(withoutLowRated(spotsMatchingNow(now).filter((spot) => !pickFavoritesOnly || favoriteIds.includes(spot.id)), spotRatings), now, usualMinutes);
     // Once every candidate has been offered, a new round starts.
     if (candidates.every((spot) => pickedSpotIds.includes(spot.id))) pickedSpotIds = [];
     const pick = pickSpotForMe(spotsForAnotherPick(candidates, pickedSpotIds), now, reports, favoriteIds, lastKnownLocation, wet, spotRatings, reportHistory);
@@ -6387,8 +6452,11 @@
     const offerTags = spot.offers?.length ? `<span class="offer-tags">${spot.offers.map((offerId) =>
       `<span class="offer-tag">${offerLabels[offerId]}</span>`).join("")}</span>` : "";
     const timeline = todayTimelineHtml(spot);
-    const hours = weekHours(spot, displayTime(), viewTime === null).map(({ label, text }, daysAhead) =>
-      `<dt>${label}</dt><dd>${text}${miniDayBar(spot, daysLater(displayTime(), daysAhead))}</dd>`).join("");
+    // "Next week" shows the 7 days after these, for planning ahead.
+    const weekStart = nextWeekSpotIds.has(spot.id) ? daysLater(displayTime(), 7) : displayTime();
+    const hours = weekHours(spot, weekStart, viewTime === null && !nextWeekSpotIds.has(spot.id)).map(({ label, text }, daysAhead) =>
+      `<dt>${label}</dt><dd>${text}${miniDayBar(spot, daysLater(weekStart, daysAhead))}</dd>`).join("");
+    const weekToggle = `<button class="clear-reports" data-action="toggle-next-week" data-spot="${spot.id}">${nextWeekSpotIds.has(spot.id) ? "Back to this week" : "Show next week's hours"}</button>`;
     const source = hoursSourceFor(spot);
     const checked = hoursCheckedText(spot.campus ?? "uiuc");
     const age = hoursAgeDays(spot.campus ?? "uiuc", Date.now());
@@ -6420,7 +6488,7 @@
     const statsLine = stats.sessions || stats.reports ? `<p class="spot-stats">You: ${[
       stats.sessions ? `${stats.sessions} ${stats.sessions === 1 ? "session" : "sessions"} here (${formatDuration(stats.minutes)}${stats.sessions > 1 ? `, about ${formatDuration(Math.round(stats.minutes / stats.sessions))} each` : ""})` : "",
       stats.reports ? `${stats.reports} ${stats.reports === 1 ? "report" : "reports"}` : ""].filter(Boolean).join(", ")}.${lastVisit ? ` ${lastVisit}.` : ""}</p>` : "";
-    return `${insteadLine}${leaveLine}${offerTags}${timeline}<dl class="week-hours" aria-label="Hours this week">${hours}</dl>${closureLine}${staleLine}${sourceLine}${shareHours}<button class="clear-reports share-hours" data-action="spot-qr" data-spot="${spot.id}">Show a code for this spot</button>
+    return `${insteadLine}${leaveLine}${offerTags}${timeline}<dl class="week-hours" aria-label="${nextWeekSpotIds.has(spot.id) ? "Hours next week" : "Hours this week"}">${hours}</dl>${weekToggle}${closureLine}${staleLine}${sourceLine}${shareHours}<button class="clear-reports share-hours" data-action="spot-qr" data-spot="${spot.id}">Show a code for this spot</button>
       <div class="app-qr spot-qr" id="spot-qr-${spot.id}" hidden></div>${closeReminder}${ratingRow}${statsLine}
       <div class="notes"><label for="note-${spot.id}">My notes (only on this device)</label>
         <textarea id="note-${spot.id}" data-note-spot="${spot.id}" rows="2" maxlength="${NOTE_LIMIT}"
@@ -6704,6 +6772,7 @@
   function renderExams() {
     const now = new Date();
     document.getElementById("all-exams-calendar").hidden = exams.filter((exam) => exam.date >= dateKeyFor(now)).length < 2;
+    document.getElementById("share-exams").hidden = exams.filter((exam) => exam.date >= dateKeyFor(now)).length < 2;
     const text = nextExamText(exams, now);
     const note = document.getElementById("exam-note");
     note.hidden = !text;
@@ -6993,11 +7062,28 @@
   document.getElementById("share-week").addEventListener("click", () => shareText(weekShareText(studyLog, allSpots, new Date())));
   // The countdown at the top opens My exams, by tap or with Enter or Space.
   document.getElementById("exam-note").addEventListener("click", () => openSettingsAt("settings-exams"));
+  document.getElementById("skip-settings").addEventListener("click", () => {
+    document.getElementById("settings").open = true;
+    setTimeout(() => document.querySelector("#settings summary")?.focus(), 0);
+  });
   document.getElementById("exam-note").addEventListener("keydown", (event) => {
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
     openSettingsAt("settings-exams");
   });
+  document.getElementById("sessions-calendar").addEventListener("click", () => {
+    if (!studyLog.length) {
+      showToast("No study sessions yet. Finish a timer or log some time first.");
+      return;
+    }
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([sessionsCalendarFile(studyLog, allSpots)], { type: "text/calendar" }));
+    link.download = "my-study-sessions.ics";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    showToast(`Opening it adds ${studyLog.length} ${studyLog.length === 1 ? "session" : "sessions"} to your calendar.`);
+  });
+  document.getElementById("share-exams").addEventListener("click", () => shareText(examsShareText(exams, studyLog, new Date())));
   document.getElementById("clear-past-exams").addEventListener("click", () => {
     const before = exams;
     exams = withoutPastExams(exams, new Date());
@@ -7476,6 +7562,9 @@
         render();
         showToast("Rating put back");
       });
+    } else if (button.dataset.action === "toggle-next-week") {
+      if (nextWeekSpotIds.has(button.dataset.spot)) nextWeekSpotIds.delete(button.dataset.spot);
+      else nextWeekSpotIds.add(button.dataset.spot);
     } else if (button.dataset.action === "copy-note") {
       const note = spotNotes[button.dataset.spot]?.trim();
       if (!note) {
@@ -7733,9 +7822,10 @@
   let foodSortRated = savedFood.rated === true;
   let foodStarredOnly = savedFood.starred === true;
   let foodNotesOnly = savedFood.notes === true;
+  let foodRatedOnly = savedFood.ratedOnly === true;
   for (const button of document.querySelectorAll("[data-food-mode]")) button.setAttribute("aria-pressed", String(button.dataset.foodMode === foodMode));
   for (const button of document.querySelectorAll("[data-food-type]")) button.setAttribute("aria-pressed", String(button.dataset.foodType === selectedFoodType));
-  for (const [id, on] of [["food-open-latest", foodSortLatest], ["food-top-rated", foodSortRated], ["food-starred-only", foodStarredOnly], ["food-notes-only", foodNotesOnly]]) {
+  for (const [id, on] of [["food-open-latest", foodSortLatest], ["food-top-rated", foodSortRated], ["food-starred-only", foodStarredOnly], ["food-notes-only", foodNotesOnly], ["food-rated-only", foodRatedOnly]]) {
     document.getElementById(id).setAttribute("aria-pressed", String(on));
   }
   let showHiddenFood = false;
@@ -7758,11 +7848,11 @@
 
   function renderFood() {
     const now = displayTime();
-    writeSetting("foodPrefs", JSON.stringify({ mode: foodMode, type: selectedFoodType, latest: foodSortLatest, rated: foodSortRated, starred: foodStarredOnly, notes: foodNotesOnly }));
+    writeSetting("foodPrefs", JSON.stringify({ mode: foodMode, type: selectedFoodType, latest: foodSortLatest, rated: foodSortRated, starred: foodStarredOnly, notes: foodNotesOnly, ratedOnly: foodRatedOnly }));
     const hiddenHere = foodOnCampus(foodPlaces, selectedCampus).filter((place) => hiddenFoodKeys.includes(foodKeyFor(place))).length;
     const campusFood = foodOnCampus(foodPlaces, selectedCampus)
       .filter((place) => matchesFoodSearch(place, foodSearchText, foodNotes[foodKeyFor(place)]) && (selectedFoodType === "all" || foodType(place) === selectedFoodType)
-        && (!foodStarredOnly || foodFavoriteKeys.includes(foodKeyFor(place))) && (!foodNotesOnly || Boolean(foodNotes[foodKeyFor(place)]?.trim())) && (showHiddenFood || !hiddenFoodKeys.includes(foodKeyFor(place))));
+        && (!foodStarredOnly || foodFavoriteKeys.includes(foodKeyFor(place))) && (!foodNotesOnly || Boolean(foodNotes[foodKeyFor(place)]?.trim())) && (!foodRatedOnly || (foodRatings[foodKeyFor(place)] ?? 0) >= 4) && (showHiddenFood || !hiddenFoodKeys.includes(foodKeyFor(place))));
     const latest = latestFoodTonight(foodOnCampus(foodPlaces, selectedCampus), now);
     const latestLine = document.getElementById("food-latest");
     latestLine.hidden = !latest;
@@ -7787,6 +7877,7 @@
     for (const button of document.querySelectorAll("[data-food-type]")) withCount(button, typeCounts[button.dataset.foodType]);
     withCount(document.getElementById("food-starred-only"), campusPlaces.filter((place) => foodFavoriteKeys.includes(foodKeyFor(place))).length);
     withCount(document.getElementById("food-notes-only"), campusPlaces.filter((place) => foodNotes[foodKeyFor(place)]?.trim()).length);
+    withCount(document.getElementById("food-rated-only"), campusPlaces.filter((place) => (foodRatings[foodKeyFor(place)] ?? 0) >= 4).length);
     const soonLine = document.getElementById("food-soon");
     soonLine.hidden = soon.length === 0;
     soonLine.textContent = soon.length ? `Opening within the hour: ${soon.slice(0, 3).map(({ place, minutes }) => `${place.name} (in ${minutes} min)`).join(", ")}${soon.length > 3 ? `, and ${soon.length - 3} more` : ""}.` : "";
@@ -7805,6 +7896,8 @@
     const foodList = document.getElementById("food-list");
     if (foodOnCampus(foodPlaces, selectedCampus).length === 0) {
       foodList.innerHTML = `<p class="food-empty">No food places are listed for ${campuses[selectedCampus]} yet.</p>`;
+    } else if (results.length === 0 && foodRatedOnly) {
+      foodList.innerHTML = `<p class="food-empty">None of the places you rated 4 or 5 stars match right now. Rate a place from its details, or turn off Rated 4+.</p>`;
     } else if (results.length === 0 && foodNotesOnly) {
       foodList.innerHTML = Object.values(foodNotes).some((note) => note?.trim())
         ? `<p class="food-empty">None of the places you've written notes on match right now. Try another list above, or turn off My notes.</p>`
@@ -8110,6 +8203,12 @@
     if (row) row.scrollIntoView({ block: "center", behavior: prefersLessMotion() ? "auto" : "smooth" });
     else showToast(`${place.name} isn't in the lists right now. It may be a place only open to residents.`);
   }
+  document.getElementById("food-rated-only").addEventListener("click", (event) => {
+    foodRatedOnly = !foodRatedOnly;
+    event.currentTarget.setAttribute("aria-pressed", String(foodRatedOnly));
+    showAllFood = false;
+    renderFood();
+  });
   document.getElementById("food-notes-only").addEventListener("click", (event) => {
     foodNotesOnly = !foodNotesOnly;
     event.currentTarget.setAttribute("aria-pressed", String(foodNotesOnly));
@@ -9091,6 +9190,45 @@
       goToSpot(spotButton.dataset.openSessionSpot);
       return;
     }
+    const lengthButton = event.target.closest("[data-length-session]");
+    if (lengthButton) {
+      // The row becomes a minutes box; Enter or leaving it saves, Esc cancels.
+      const endTime = Number(lengthButton.dataset.lengthSession);
+      const entry = studyLog.find((item) => item.endTime === endTime);
+      const row = lengthButton.closest("li");
+      if (!entry || row.querySelector("input")) return;
+      const box = document.createElement("input");
+      box.type = "number";
+      box.min = "1";
+      box.max = "600";
+      box.inputMode = "numeric";
+      box.value = String(entry.minutes);
+      box.className = "session-task";
+      box.setAttribute("aria-label", "Minutes for this session");
+      row.querySelector("span").replaceWith(box);
+      box.focus();
+      box.select();
+      let done = false;
+      const finish = (save) => {
+        if (done) return;
+        done = true;
+        const changed = save ? changeSessionLength(studyLog, endTime, box.value) : null;
+        if (save && !changed) showToast("Minutes must be a whole number from 1 to 600.");
+        if (changed) {
+          const before = studyLog;
+          studyLog = changed;
+          saveList("studyLog", studyLog);
+          if (Number(box.value) !== entry.minutes) showToast(`Changed to ${formatDuration(Number(box.value))}.`, () => { studyLog = before; saveList("studyLog", studyLog); renderStudyTime(); });
+        }
+        renderStudyTime();
+      };
+      box.addEventListener("keydown", (keyEvent) => {
+        if (keyEvent.key === "Enter") finish(true);
+        if (keyEvent.key === "Escape") { keyEvent.stopPropagation(); finish(false); }
+      });
+      box.addEventListener("blur", () => finish(true));
+      return;
+    }
     const renameButton = event.target.closest("[data-rename-session]");
     if (renameButton) {
       // The row's text becomes a box; Enter or leaving it saves, Esc cancels.
@@ -9242,7 +9380,7 @@
       return;
     }
     if (studySession.isBreak) {
-      document.getElementById("session-text").textContent = `Break · ${formatTimer(studySession.endTime - now)} left · ends ${clockTime(studySession.endTime)}`;
+      document.getElementById("session-text").textContent = `Break · ${formatTimer(studySession.endTime - now)} left · ends ${clockTime(studySession.endTime)} · ${breakTip(sessionsToday(studyLog, new Date(now)))}`;
       document.title = timerTitle(studySession.endTime - now).replace("left", "left on break");
       return;
     }
@@ -9328,6 +9466,7 @@
   }
 
   document.getElementById("session-stop").addEventListener("click", () => {
+    if (!studySession) return;
     const stopped = studySession;
     const logBefore = studyLog;
     const wasBreak = studySession.isBreak;
@@ -9629,7 +9768,7 @@
   // Keyboard shortcuts: "/" searches, f, m, and w open Food, Map, and this week's hours, "?" lists them all, and Escape
   // closes an open spot or leaves the search box.
   const shortcutList = [["/", "Search spots"], ["f", "Open or close Food"], ["m", "Open or close the map"],
-    ["w", "This week's hours for every spot"], ["p", "Pick a spot for me"], ["s", "Open Settings"], ["e", "Add an exam"], ["c", "Show or hide closed spots"], ["d", "Switch the theme (device, light, dark)"], ["t", "Start a 25-minute timer at the open spot"], ["g", "Back to the top"], ["k", "Pause or resume the timer"], ["Esc", "Clear the search (press again to leave the box)"], ["r", "Rate the open spot"], ["1–4", "All, then each kind of place"], ["a", "Study again (your last session)"], ["n", "Write a note on the open spot"], ["Enter", "In the search box, open the top spot"], ["↑ ↓", "Move between spots (once one is selected)"], ["?", "Show this list"], ["Esc", "Close an open spot, or leave a text box"]];
+    ["w", "This week's hours for every spot"], ["p", "Pick a spot for me"], ["s", "Open Settings"], ["e", "Add an exam"], ["c", "Show or hide closed spots"], ["d", "Switch the theme (device, light, dark)"], ["t", "Start a 25-minute timer at the open spot"], ["g", "Back to the top"], ["k", "Pause or resume the timer"], ["l", "Log study time without the timer"], ["Esc", "Clear the search (press again to leave the box)"], ["r", "Rate the open spot"], ["1–4", "All, then each kind of place"], ["a", "Study again (your last session)"], ["n", "Write a note on the open spot"], ["Enter", "In the search box, open the top spot"], ["↑ ↓", "Move between spots (once one is selected)"], ["?", "Show this list"], ["Esc", "Close an open spot, or leave a text box"]];
   function showShortcuts() {
     document.getElementById("shortcut-list").innerHTML = shortcutList.map(([key, action]) => `<dt><kbd>${escapeHtml(key)}</kbd></dt><dd>${action}</dd>`).join("");
     const dialog = document.getElementById("shortcuts");
@@ -9703,6 +9842,10 @@
       r: () => {
         const star = document.querySelector(".spot.expanded .rating-star");
         if (star) { star.focus(); star.scrollIntoView({ block: "center" }); } else showToast("Open a spot first, then press r to rate it.");
+      },
+      l: () => {
+        openSettingsAt("settings-study");
+        if (document.getElementById("log-time-form").hidden) document.getElementById("log-time-toggle").click();
       },
       k: () => {
         const pause = document.getElementById("session-pause");
