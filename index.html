@@ -438,6 +438,11 @@
   .shortcut-group { margin: 10px 0 2px; font-size: .9rem; color: var(--heading); }
   .calendar-cell.exam-day { box-shadow: inset 0 0 0 2px var(--illini-orange); }
   .wk-count { display: block; color: var(--muted); font-size: .7rem; font-weight: 600; }
+  .wk-day { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+  .today-plan { overflow-wrap: anywhere; }
+  .today-plan.plan-done .plan-text { text-decoration: line-through; color: var(--muted); }
+  .plan-check { color: var(--empty); font-weight: 700; }
+  .settings-soon { color: var(--accent); font-weight: 600; font-size: .9rem; }
   #exam-list li.exam-near { border-left: 3px solid var(--illini-orange); padding-left: 8px; }
   .day-summary { margin: 0 0 6px; color: var(--muted); font-size: .85rem; }
   .special-tag.tomorrow-tag { border-style: dashed; }
@@ -637,11 +642,11 @@
   <section class="tips whats-new" id="whats-new" aria-labelledby="whats-new-heading" hidden>
     <h2 id="whats-new-heading">What's new</h2>
     <ul>
-      <li>Rate study spots and food places 1 to 5 stars; ratings sort, filter, and help Pick a spot for me.</li>
-      <li>Exams can have a time and place, with an hours countdown on exam day.</li>
-      <li>Reminders: when a spot closes, when food opens, and when to leave.</li>
-      <li>Timer: −5 min, Undo after Stop, and your task's time today in the banner.</li>
-      <li>Walking speed, Less motion, and Always list closed spots in Settings.</li>
+      <li>Today's plan: write one line for the day, mark it done, and carry it over if you didn't finish.</li>
+      <li>Exams: topic checklists, how you feel about each one, and exam days on the study calendar.</li>
+      <li>Tap a day in the week table to see what's open that day.</li>
+      <li>Study time shows your semester and all-time totals.</li>
+      <li>Reminders: when a spot closes, when food closes, when food opens, and when to leave.</li>
     </ul>
     <button class="pick-spot" id="whats-new-done">Got it</button>
   </section>
@@ -819,10 +824,10 @@
   <div id="spot-list" tabindex="-1"></div>
 </main>
 <details class="settings" id="settings">
-  <summary>Settings and backup</summary>
+  <summary>Settings and backup <span class="settings-soon" id="settings-soon" hidden></span></summary>
   <div class="settings-body">
     <nav class="settings-jump" aria-label="Settings sections">
-      <a href="#settings-display">Display</a><a href="#settings-study">Study time</a><a href="#notes-setting" id="jump-notes" hidden>Notes</a><a href="#ratings-setting" id="jump-ratings" hidden>Ratings</a><a href="#settings-exams" id="jump-exams">Exams</a><a href="#settings-backup">Backup</a>
+      <a href="#settings-display">Display</a><a href="#settings-study">Study time</a><a href="#notes-setting" id="jump-notes" hidden>Notes</a><a href="#ratings-setting" id="jump-ratings" hidden>Ratings</a><a href="#settings-reminder" id="jump-reminder">Reminder</a><a href="#settings-exams" id="jump-exams">Exams</a><a href="#settings-backup">Backup</a>
     </nav>
     <div class="setting" id="settings-display">
       <span class="offer-filter-label" id="theme-label">Theme</span>
@@ -886,6 +891,7 @@
       <p class="study-summary study-tasks" id="study-top-spots" hidden></p>
       <p class="study-summary study-tasks" id="study-pattern" hidden></p>
       <p class="study-summary study-tasks" id="study-months" hidden></p>
+      <p class="study-summary study-tasks" id="study-totals" hidden></p>
       <button class="offer" id="share-week" hidden>Share my week</button>
       <p class="study-summary report-count" id="report-count" hidden></p>
       <div class="study-chart" id="study-chart" hidden></div>
@@ -951,7 +957,7 @@
         <button class="offer" data-break-pref="10">10 min</button>
         <button class="offer" data-break-pref="15">15 min</button>
       </div>
-      <div class="custom-goal study-reminder">
+      <div class="custom-goal study-reminder" id="settings-reminder">
         <label for="study-reminder-time">Remind me to study each day at (while the app is open)</label>
         <input type="time" id="study-reminder-time">
         <label class="switch-row"><input type="checkbox" id="study-reminder-weekdays"> Weekdays only</label>
@@ -5978,7 +5984,8 @@
   }
 
   // A message about today's study, for sharing, or "" with none yet.
-  function todayShareText(log, spots, now) {
+  // With a plan for today, the message ends with it.
+  function todayShareText(log, spots, now, plan = "") {
     const today = log.filter((entry) => dateKeyFor(new Date(entry.endTime)) === dateKeyFor(now));
     if (!today.length) return "";
     const minutes = today.reduce((total, entry) => total + entry.minutes, 0);
@@ -5986,7 +5993,25 @@
     for (const entry of today) bySpot[entry.spotId] = (bySpot[entry.spotId] ?? 0) + entry.minutes;
     const [topId] = Object.entries(bySpot).sort((a, b) => b[1] - a[1])[0];
     const task = mainTask(today);
-    return `Today I studied ${formatDuration(minutes)} at ${spots.find((spot) => spot.id === topId)?.name ?? "a study spot"}${task ? `, working on ${task}` : ""}. Found my spot with Study Spot Finder.`;
+    return `Today I studied ${formatDuration(minutes)} at ${spots.find((spot) => spot.id === topId)?.name ?? "a study spot"}${task ? `, working on ${task}` : ""}.${plan ? ` Today's plan: ${plan.replace(/[.!?\s]+$/, "")}.` : ""} Found my spot with Study Spot Finder.`;
+  }
+
+  // When this semester started, roughly: August 20 for fall (August to December), January 10 for spring and summer.
+  function semesterStart(now) {
+    return now.getMonth() >= 7 ? new Date(now.getFullYear(), 7, 20) : new Date(now.getFullYear(), 0, 10);
+  }
+  // Minutes studied since the semester started, and in all.
+  function semesterMinutes(log, now) {
+    const start = semesterStart(now).getTime();
+    return log.filter((entry) => entry.endTime >= start && entry.endTime <= now.getTime()).reduce((total, entry) => total + entry.minutes, 0);
+  }
+  function allTimeMinutes(log) {
+    return log.reduce((total, entry) => total + entry.minutes, 0);
+  }
+
+  // Yesterday's plan when it wasn't marked done, to offer carrying it over, or "".
+  function unfinishedYesterdayPlan(saved, now) {
+    return saved && saved.date === dateKeyFor(daysLater(now, -1)) && !saved.done && typeof saved.text === "string" ? saved.text : "";
   }
 
   // Food places that are closed now but open within the next `within` minutes, soonest first: [{ place, minutes }].
@@ -6521,6 +6546,13 @@
     const allMonths = monthlyTotals(studyLog, now);
     const months = allMonths.slice(Math.max(0, allMonths.findIndex(({ minutes }) => minutes > 0)));
     document.getElementById("study-months").hidden = allMonths.every(({ minutes }) => minutes === 0) || months.length < 2;
+    // Semester and all-time totals, once there's study from before this semester (otherwise they'd match).
+    const semesterTotal = semesterMinutes(studyLog, now);
+    const allTotal = allTimeMinutes(studyLog);
+    const startDay = semesterStart(now);
+    document.getElementById("study-totals").hidden = allTotal === 0;
+    const semesterPart = `This semester (since ${monthNames[startDay.getMonth()]} ${startDay.getDate()}): ${semesterTotal ? formatDuration(semesterTotal) : "none yet"}`;
+    document.getElementById("study-totals").textContent = allTotal === semesterTotal ? semesterPart : `${semesterPart} · All time: ${formatDuration(allTotal)}`;
     document.getElementById("study-months").textContent = `By month: ${months.map(({ label, minutes }) => `${label} ${shortDuration(minutes)}`).join(" · ")}`;
     const lateShare = lateNightShare(studyLog);
     const basePattern = studyPatternText(studyLog);
@@ -6600,6 +6632,11 @@
     document.getElementById("goal-text").textContent = `${progress.text}${onTrack ? ` ${onTrack}` : ""}${pace ? ` ${pace}` : ""}${goalStreakText(goalStreak, progress.percent >= 100)}`;
   }
 
+  // The saved plan, { date, text, done }, or null.
+  function readSavedPlan() {
+    try { return JSON.parse(readSetting("todayPlan", "null")); } catch { return null; }
+  }
+
   function renderTodayNotes(now) {
     const panel = document.getElementById("today-notes");
     panel.hidden = viewTime !== null;
@@ -6625,9 +6662,15 @@
     const summaryLine = summary ? `<p class="day-summary"><button class="link-button" data-action="open-study-time">${summary}</button>
       <button class="link-button" data-action="share-today">Share</button></p>` : "";
     // Today's plan: one line you write for the day, which starts fresh tomorrow.
-    const plan = planForToday((() => { try { return JSON.parse(readSetting("todayPlan", "null")); } catch { return null; } })(), new Date());
+    const savedPlan = readSavedPlan();
+    const plan = planForToday(savedPlan, new Date());
+    const planDone = Boolean(plan && savedPlan.done);
+    const carryOver = unfinishedYesterdayPlan(savedPlan, new Date());
     // First-time visitors don't get the empty "Write today's plan" prompt; it appears once they've seen How it works.
-    const planLine = plan || readSetting("seenTips", null) === "yes" ? `<p class="day-summary today-plan">${plan ? `<strong>Today's plan:</strong> ${escapeHtml(plan)} <button class="link-button" data-action="edit-plan">Edit</button>`
+    const planLine = carryOver ? `<p class="day-summary today-plan">Yesterday's plan wasn't marked done: <span class="plan-text">${escapeHtml(carryOver)}</span>
+        <button class="link-button" data-action="carry-plan">Carry it over to today</button> <button class="link-button" data-action="drop-plan">Start fresh</button></p>`
+      : plan || readSetting("seenTips", null) === "yes" ? `<p class="day-summary today-plan${planDone ? " plan-done" : ""}">${plan ? `${planDone ? `<span class="plan-check" aria-hidden="true">✓ </span>` : ""}<strong>Today's plan:</strong> <span class="plan-text">${escapeHtml(plan)}</span>
+        <button class="link-button" data-action="toggle-plan-done" aria-pressed="${planDone}">${planDone ? "Not done yet" : "Mark done"}</button> <button class="link-button" data-action="edit-plan">Edit</button>`
       : `<button class="link-button" data-action="edit-plan">+ Write today's plan</button>`}</p>` : "";
     panel.innerHTML = `${notice}${firstLine}${nudgeLine}${summaryLine}${planLine}<div class="today-row">
         ${latest ? `<span class="latest-line">Open latest tonight: <strong>${escapeHtml(latest.spot.name)}</strong> · ${latest.text.toLowerCase()}</span>` : ""}
@@ -6648,7 +6691,22 @@
       return;
     }
     if (button.dataset.action === "share-today") {
-      shareText(todayShareText(studyLog, allSpots, new Date()));
+      shareText(todayShareText(studyLog, allSpots, new Date(), planForToday(readSavedPlan(), new Date())));
+      return;
+    }
+    if (button.dataset.action === "toggle-plan-done") {
+      const saved = readSavedPlan();
+      writeSetting("todayPlan", JSON.stringify({ ...saved, done: !saved.done }));
+      renderTodayNotes(campusNow());
+      showToast(saved.done ? "Plan marked not done." : "Plan done. Nice work!");
+      return;
+    }
+    if (button.dataset.action === "carry-plan" || button.dataset.action === "drop-plan") {
+      // Starting fresh saves an empty plan for today, so the question doesn't come back.
+      const carried = button.dataset.action === "carry-plan" ? readSavedPlan().text : "";
+      writeSetting("todayPlan", JSON.stringify({ date: dateKeyFor(new Date()), text: carried }));
+      renderTodayNotes(campusNow());
+      showToast(carried ? "Yesterday's plan is today's plan." : "Fresh start. Write today's plan when you're ready.");
       return;
     }
     if (button.dataset.action === "edit-plan") {
@@ -6659,14 +6717,20 @@
       box.className = "session-task";
       box.placeholder = "Like: finish MP, read chapter 3";
       box.setAttribute("aria-label", "Today's plan");
-      box.value = planForToday((() => { try { return JSON.parse(readSetting("todayPlan", "null")); } catch { return null; } })(), new Date());
+      box.value = planForToday(readSavedPlan(), new Date());
       line.replaceChildren(box);
       box.focus();
       let done = false;
       const finish = (save) => {
         if (done) return;
         done = true;
-        if (save) writeSetting("todayPlan", JSON.stringify({ date: dateKeyFor(new Date()), text: box.value.trim().slice(0, 140) }));
+        if (save) {
+          const before = readSavedPlan();
+          const text = box.value.trim().slice(0, 140);
+          // A changed plan isn't done yet; an unchanged one keeps its check.
+          const keepDone = Boolean(before && before.date === dateKeyFor(new Date()) && before.text === text && before.done);
+          writeSetting("todayPlan", JSON.stringify({ date: dateKeyFor(new Date()), text, ...(keepDone ? { done: true } : {}) }));
+        }
         renderTodayNotes(campusNow());
       };
       box.addEventListener("keydown", (keyEvent) => {
@@ -7184,6 +7248,23 @@
       document.body.classList.remove("printing-week");
       return;
     }
+    const header = event.target.closest("[data-plan-header-day]");
+    if (header) {
+      // Shows the list as of that day: now for today, otherwise 2 PM, a typical study time.
+      const index = Number(header.dataset.planHeaderDay);
+      if (index === 0 && !weekTableNext) {
+        viewTime = null;
+        document.getElementById("view-time").value = "";
+      } else {
+        const day = daysLater(weekTableNext ? daysLater(campusNow(), 7) : campusNow(), index);
+        viewTime = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 14);
+        document.getElementById("view-time").value = timeInputValue(viewTime);
+      }
+      applyViewTime();
+      document.getElementById("spot-list").scrollIntoView({ behavior: prefersLessMotion() ? "auto" : "smooth", block: "start" });
+      showToast(viewTime ? `Showing what's open on ${header.textContent} at ${formatTime(14 * 60)}.` : "Showing what's open now.");
+      return;
+    }
     const cell = event.target.closest("[data-plan-spot]");
     if (cell) {
       // Plans for that day, just after the spot opens, and opens the spot.
@@ -7212,6 +7293,10 @@
   }
 
   function renderExams() {
+    // The Settings heading says how many exams are in the next 7 days, so they're noticed without opening it.
+    const examsSoon = exams.filter((exam) => exam.date >= dateKeyFor(new Date()) && exam.date <= dateKeyFor(daysLater(new Date(), 7))).length;
+    document.getElementById("settings-soon").hidden = examsSoon === 0;
+    document.getElementById("settings-soon").textContent = examsSoon ? `· ${examsSoon} ${examsSoon === 1 ? "exam" : "exams"} this week` : "";
     const now = new Date();
     document.getElementById("all-exams-calendar").hidden = exams.filter((exam) => exam.date >= dateKeyFor(now)).length < 2;
     document.getElementById("share-exams").hidden = exams.filter((exam) => exam.date >= dateKeyFor(now)).length < 2;
@@ -7322,6 +7407,7 @@
     // Jump links appear for sections that have something in them, and Exams shows how many are coming up.
     const upcomingExams = exams.filter((exam) => exam.date >= dateKeyFor(new Date())).length;
     document.getElementById("jump-exams").textContent = upcomingExams ? `Exams (${upcomingExams})` : "Exams";
+    renderReminderJump();
     document.getElementById("jump-ratings").hidden = rated.length === 0 && Object.keys(foodRatings).length === 0;
     document.getElementById("jump-notes").hidden = !Object.values(spotNotes).some((note) => note?.trim());
     document.getElementById("ratings-setting").hidden = rated.length === 0 && Object.keys(foodRatings).length === 0;
@@ -7417,6 +7503,12 @@
       showToast(breakPreference ? `Breaks will suggest ${breakPreference} minutes.` : "Breaks suggest 5 minutes, and 15 after every fourth session.");
     });
   }
+  // The Reminder jump link in Settings shows the time when one is set.
+  function renderReminderJump() {
+    const time = readSetting("studyReminder", "");
+    const [hours, minutes] = time.split(":").map(Number);
+    document.getElementById("jump-reminder").textContent = time ? `Reminder (${formatTime(hours * 60 + minutes)})` : "Reminder";
+  }
   // A daily reminder to study at a chosen time, checked every half minute while the page is open.
   const reminderBox = document.getElementById("study-reminder-time");
   reminderBox.value = readSetting("studyReminder", "");
@@ -7428,6 +7520,7 @@
     // Setting a time already past today shouldn't fire right away, so today counts as done.
     if (reminderBox.value) writeSetting("studyReminderDay", studyReminderDue(reminderBox.value, new Date(), "") ? dateKeyFor(new Date()) : "");
     document.getElementById("study-reminder-clear").hidden = !reminderBox.value;
+    renderReminderJump();
     if (reminderBox.value) {
       const [hours, minutes] = reminderBox.value.split(":").map(Number);
       showToast(`You'll get a reminder at ${formatTime(hours * 60 + minutes)} each day while the app is open.`);
@@ -7437,6 +7530,7 @@
     reminderBox.value = "";
     writeSetting("studyReminder", "");
     document.getElementById("study-reminder-clear").hidden = true;
+    renderReminderJump();
     showToast("Study reminder turned off.");
   });
   setInterval(() => {
@@ -7902,7 +7996,7 @@
     const tableStart = weekTableNext ? daysLater(campusNow(), 7) : campusNow();
     const { days, rows } = weekTable(favoritesFirst(withoutHidden(currentSpots(), hiddenSpotIds), favoriteIds), tableStart, !weekTableNext);
     box.innerHTML = `<p class="week-scroll-note">Swipe the table sideways for more days.</p><table class="week-table"><caption class="visually-hidden">${weekTableNext ? "Hours for next week" : "Hours for the next 7 days"}</caption>
-      <thead><tr><th scope="col">Spot</th>${days.map((day, index) => `<th scope="col"${index === 0 ? ' class="wk-today"' : ""}>${day}<span class="wk-count">${openCountsByDay(rows)[index]} open</span></th>`).join("")}</tr></thead>
+      <thead><tr><th scope="col">Spot</th>${days.map((day, index) => `<th scope="col"${index === 0 ? ' class="wk-today"' : ""}><button class="wk-day" data-plan-header-day="${index}" aria-label="See what's open ${day}">${day}</button><span class="wk-count">${openCountsByDay(rows)[index]} open</span></th>`).join("")}</tr></thead>
       <tbody>${rows.map(({ spot, cells }) => `<tr${favoriteIds.includes(spot.id) ? ' class="wk-fav"' : ""}><th scope="row"><button class="week-spot" data-focus-spot="${spot.id}">${favoriteIds.includes(spot.id) ? `<span aria-label="Favorite: ">★ </span>` : ""}${escapeHtml(spot.name)}</button></th>${cells
         .map(({ text, state }, index) => {
           // Open past midnight is in bold, for late-night planning.
@@ -8909,7 +9003,7 @@
   });
 
   // What's new shows once for people who have used the app before (they've seen How it works), until they dismiss it.
-  const WHATS_NEW_VERSION = "2026-11-30";
+  const WHATS_NEW_VERSION = "2026-11-30b";
   try {
     document.getElementById("whats-new").hidden = !(localStorage.getItem("seenTips") === "yes" && localStorage.getItem("seenWhatsNew") !== WHATS_NEW_VERSION);
   } catch { /* storage unavailable: skip it */ }
@@ -10000,14 +10094,19 @@
     error.hidden = !result.error;
     error.textContent = result.error ?? "";
     if (result.error) return;
+    const streakBefore = studyStreak(before, new Date());
     studyLog = result.log;
     saveList("studyLog", studyLog);
+    // The same cheers a timer session gets, for a goal reached or a new streak milestone.
+    const streakNow = studyStreak(studyLog, new Date());
+    const cheer = goalJustReached(before, studyLog, new Date(), studyGoalHours) ? ` You reached your ${studyGoalHours}-hour goal this week!`
+      : streakNow > streakBefore && streakMilestoneText(streakNow) ? ` ${streakMilestoneText(streakNow)}` : "";
     document.getElementById("log-time-form").hidden = true;
     document.getElementById("log-time-toggle").setAttribute("aria-expanded", "false");
     document.getElementById("log-task").value = "";
     renderStudyTime();
     render();
-    showToast(`Added ${formatDuration(Number(document.getElementById("log-minutes").value))} to your study time.`, () => {
+    showToast(`Added ${formatDuration(Number(document.getElementById("log-minutes").value))} to your study time.${cheer}`, () => {
       studyLog = before;
       saveList("studyLog", studyLog);
       renderStudyTime();
