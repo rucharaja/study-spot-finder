@@ -427,6 +427,10 @@
   .status-dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; vertical-align: 1px; }
   .status-dot.open { background: var(--open); }
   .status-dot.closed { background: var(--closed); }
+  .topic-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  button.topic-chip { min-height: 32px; padding: 0 10px; font-size: .8rem; }
+  button.topic-chip[aria-pressed="true"] { background: var(--empty); border-color: var(--empty); color: #ffffff; text-decoration: line-through; }
+  .week-table tr.wk-fav th { background: color-mix(in srgb, var(--illini-orange) 14%, var(--card)); }
   .day-summary { margin: 0 0 6px; color: var(--muted); font-size: .85rem; }
   .special-tag.tomorrow-tag { border-style: dashed; }
   .special-tag.here-tag { border-color: var(--empty); color: var(--empty); font-weight: 700; }
@@ -1016,6 +1020,7 @@
     <div class="setting" id="messages-setting" hidden>
       <span class="offer-filter-label">Recent messages</span>
       <ul class="recent-sessions" id="messages-list"></ul>
+      <button class="clear-reports" id="clear-messages">Clear</button>
     </div>
     <p class="map-note daily-tip" id="daily-tip"></p>
     <p class="map-note">App last updated Nov 30, 2026. Spot and food hours were checked against each school's official pages.</p>
@@ -3642,6 +3647,8 @@
   const HAS_NOTES_FILTER = "has-notes";
   // Spots you rated 4 or 5 stars.
   const RATED_FILTER = "rated-4";
+  // Spots someone (you) reported quiet in the last hour.
+  const QUIET_FILTER = "reported-quiet";
   const EVENING_START_HOUR = 20;
   const SESSION_MIN_MINUTES = 5;
   const SESSION_MAX_MINUTES = 240;
@@ -3879,7 +3886,8 @@
 
   // Favorites come out separately, open or closed, so each spot appears once.
   function spotsToShow(spots, now, reports, query, categoryId = "all", favoriteIds = [], offerIds = [], notes = {}, ratings = {}) {
-    const spotOffers = offerIds.filter((offerId) => ![LATE_FOOD_FILTER, OPEN_LATE_FILTER, REPORTED_EMPTY_FILTER, OUTLETS_FREE_FILTER, HAS_NOTES_FILTER, RATED_FILTER].includes(offerId));
+    const spotOffers = offerIds.filter((offerId) => ![LATE_FOOD_FILTER, OPEN_LATE_FILTER, REPORTED_EMPTY_FILTER, OUTLETS_FREE_FILTER, HAS_NOTES_FILTER, RATED_FILTER, QUIET_FILTER].includes(offerId));
+    const needsQuiet = offerIds.includes(QUIET_FILTER);
     const needsRating = offerIds.includes(RATED_FILTER);
     const needsNotes = offerIds.includes(HAS_NOTES_FILTER);
     const needsOutletsFree = offerIds.includes(OUTLETS_FREE_FILTER);
@@ -3890,7 +3898,8 @@
       matchesSearch(spot, query, notes[spot.id]) && (categoryId === "all" || spot.type === categoryId) && hasAllOffers(spot, spotOffers)
       && (!needsLateFood || nearestFood(spot, foodPlaces, now, true) !== null)
       && (!needsOpenLate || isOpenLateTonight(spot, now)) && (!needsReportedEmpty || isEmptyNow(spot, now, reports))
-      && (!needsOutletsFree || recentReportTags(spot, now, reports).includes("outlets")) && (!needsNotes || Boolean(notes[spot.id]?.trim())) && (!needsRating || (ratings[spot.id] ?? 0) >= 4));
+      && (!needsOutletsFree || recentReportTags(spot, now, reports).includes("outlets")) && (!needsNotes || Boolean(notes[spot.id]?.trim())) && (!needsRating || (ratings[spot.id] ?? 0) >= 4)
+      && (!needsQuiet || recentReportTags(spot, now, reports).includes("quiet")));
     const isClosed = (spot) => openStatus(spot, now).isOpen === false;
     const isFavorite = (spot) => favoriteIds.includes(spot.id);
     const others = matching.filter((spot) => !isFavorite(spot));
@@ -4228,6 +4237,7 @@
       openStatus(spot, now).text.toLowerCase(),
       favoriteIds.includes(spot.id) ? "one of your favorites" : null,
       ratings[spot.id] >= 4 ? `you rated it ${ratings[spot.id]} stars` : null,
+      recentReportTags(spot, now, reports).includes("quiet") ? "reported quiet" : null,
       here ? describeDistance(distanceMiles(here, spot.location)) : null,
       raining && here ? "close by, since it's wet out" : null,
     ].filter(Boolean);
@@ -4798,7 +4808,8 @@
     for (const entry of entries) bySpot[entry.spotId] = (bySpot[entry.spotId] ?? 0) + entry.minutes;
     const [topId] = Object.entries(bySpot).sort((a, b) => b[1] - a[1])[0];
     const goal = dailyGoalMinutes && minutes >= dailyGoalMinutes ? " You hit your daily goal." : "";
-    return `Yesterday: ${formatDuration(minutes)} of study, mostly at ${spots.find((spot) => spot.id === topId)?.name ?? "a spot"}.${goal} Nice work.`;
+    const task = mainTask(entries);
+    return `Yesterday: ${formatDuration(minutes)} of study, mostly at ${spots.find((spot) => spot.id === topId)?.name ?? "a spot"}${task ? `, on ${task}` : ""}.${goal} Nice work.`;
   }
 
   // What you've been working on lately, newest first and without repeats (ignoring case), for one-tap chips.
@@ -5022,7 +5033,7 @@
     const [bestKey, bestMinutes] = Object.entries(byDay).sort((a, b) => b[1] - a[1])[0];
     const bestDate = new Date(Number(bestKey.slice(0, 4)), Number(bestKey.slice(5, 7)) - 1, Number(bestKey.slice(8)));
     const bestDay = days >= 2 ? ` Best day: ${dayNames[bestDate.getDay()]} (${formatDuration(bestMinutes)}).` : "";
-    return `Last week: ${formatDuration(minutes)} over ${days} ${days === 1 ? "day" : "days"}, mostly at ${spots.find((spot) => spot.id === topId)?.name ?? "a spot"}.${bestDay}${goalMet} New week, fresh start.`;
+    return `Last week: ${formatDuration(minutes)} over ${days} ${days === 1 ? "day" : "days"}, mostly at ${spots.find((spot) => spot.id === topId)?.name ?? "a spot"}${mainTask(entries) ? `, on ${mainTask(entries)}` : ""}.${bestDay}${goalMet} New week, fresh start.`;
   }
 
   // The spot you've studied at most (by minutes), once you have at least minSessions sessions, or null.
@@ -5414,7 +5425,8 @@
       .map((exam) => ({ name: exam.name.trim().slice(0, 40), date: exam.date, ...(/^\d{2}:\d{2}$/.test(exam.time ?? "") ? { time: exam.time } : {}),
         ...(typeof exam.place === "string" && exam.place.trim() ? { place: exam.place.trim().slice(0, 40) } : {}),
         ...(Number.isInteger(exam.goalHours) && exam.goalHours >= 1 && exam.goalHours <= 200 ? { goalHours: exam.goalHours } : {}),
-        ...(typeof exam.topics === "string" && exam.topics.trim() ? { topics: exam.topics.trim().slice(0, 200) } : {}) })) : [];
+        ...(typeof exam.topics === "string" && exam.topics.trim() ? { topics: exam.topics.trim().slice(0, 200) } : {}),
+        ...(Array.isArray(exam.topicsDone) && exam.topicsDone.length ? { topicsDone: exam.topicsDone.filter((topic) => typeof topic === "string").slice(0, 30) } : {}) })) : [];
   }
   // An exam moved to a new date (kept in date order), or null when the date isn't valid.
   function changeExamDate(exams, name, oldDate, newDate) {
@@ -5874,6 +5886,38 @@
     const hours = hoursOn(spot, date);
     const minutes = Array.isArray(hours) ? Math.min(hours[0] + 15, hours[1] - 1) : 12 * 60;
     return new Date(date.getFullYear(), date.getMonth(), date.getDate(), Math.floor(minutes / 60) % 24, minutes % 60);
+  }
+
+  // The task with the most minutes among some sessions (ignoring capitals), or "" when none have one.
+  function mainTask(entries) {
+    const totals = new Map();
+    for (const entry of entries) {
+      const task = entry.task?.trim();
+      if (!task) continue;
+      const key = task.toLowerCase();
+      const total = totals.get(key) ?? { task, minutes: 0 };
+      total.minutes += entry.minutes;
+      totals.set(key, total);
+    }
+    return [...totals.values()].sort((a, b) => b.minutes - a.minutes)[0]?.task ?? "";
+  }
+
+  // An exam's topics as a list, split on commas, semicolons, or new lines.
+  function examTopics(exam) {
+    return (exam.topics ?? "").split(/[,;\n]/).map((topic) => topic.trim()).filter(Boolean);
+  }
+  // A topic checked off or back on for one exam.
+  function toggleTopicDone(exams, name, date, topic) {
+    return exams.map((exam) => {
+      if (exam.name !== name || exam.date !== date) return exam;
+      const done = exam.topicsDone ?? [];
+      return { ...exam, topicsDone: done.includes(topic) ? done.filter((item) => item !== topic) : [...done, topic] };
+    });
+  }
+  // { done, total } for an exam's topics, counting only topics still in its list.
+  function topicsProgress(exam) {
+    const topics = examTopics(exam);
+    return { done: topics.filter((topic) => (exam.topicsDone ?? []).includes(topic)).length, total: topics.length };
   }
 
   // Food places that are closed now but open within the next `within` minutes, soonest first: [{ place, minutes }].
@@ -6674,7 +6718,7 @@
 
   // Each filter button says how many spots it would leave, so a filter that matches nothing is clear before tapping it.
   function renderOfferButtons() {
-    const labels = { ...offerLabels, [LATE_FOOD_FILTER]: "Late food nearby", [OPEN_LATE_FILTER]: `Open past ${formatTime(23 * 60)}`, [REPORTED_EMPTY_FILTER]: "Reported empty", [OUTLETS_FREE_FILTER]: "Outlets free now", [HAS_NOTES_FILTER]: "My notes", [RATED_FILTER]: "Rated 4+ by you" };
+    const labels = { ...offerLabels, [LATE_FOOD_FILTER]: "Late food nearby", [OPEN_LATE_FILTER]: `Open past ${formatTime(23 * 60)}`, [REPORTED_EMPTY_FILTER]: "Reported empty", [OUTLETS_FREE_FILTER]: "Outlets free now", [HAS_NOTES_FILTER]: "My notes", [RATED_FILTER]: "Rated 4+ by you", [QUIET_FILTER]: "Reported quiet" };
     const counts = filterCounts(withoutHidden(currentSpots(), hiddenSpotIds, showHiddenSpots), displayTime(), visibleReports(),
       searchText, selectedCategoryId, selectedOfferIds, Object.keys(labels), spotNotes, spotRatings);
     document.getElementById("offer-choices").innerHTML = Object.entries(labels).map(([offerId, label]) =>
@@ -7071,7 +7115,8 @@
     note.hidden = !text;
     const nextExam = exams.filter((exam) => exam.date >= dateKeyFor(now)).sort((a, b) => a.date.localeCompare(b.date))[0];
     const nextGoal = nextExam ? examGoalProgress(nextExam, studyLog) : null;
-    note.textContent = text ? `Next exam: ${text}.${nextGoal ? ` ${nextGoal.percent}% of your ${nextExam.goalHours} h goal.` : ""} You've got this.` : "";
+    const topicsLeft = nextExam ? topicsProgress(nextExam).total - topicsProgress(nextExam).done : 0;
+    note.textContent = text ? `Next exam: ${text}.${nextGoal ? ` ${nextGoal.percent}% of your ${nextExam.goalHours} h goal.` : ""}${topicsLeft ? ` ${topicsLeft} ${topicsLeft === 1 ? "topic" : "topics"} left to review.` : ""} You've got this.` : "";
     note.classList.toggle("exam-soon", / (today|tomorrow) \(/.test(text));
     const dayMessage = examDayMessage(exams, now);
     if (dayMessage) note.textContent = dayMessage;
@@ -7079,7 +7124,9 @@
     const todayKey = dateKeyFor(now);
     document.getElementById("exam-list").innerHTML = [...exams].sort((a, b) => a.date.localeCompare(b.date)).filter((exam) => exam.date >= todayKey).map((exam, index) =>
       `<li><span>${escapeHtml(exam.name)} · ${(() => { const [year, month, day] = exam.date.split("-").map(Number); const date = new Date(year, month - 1, day);
-        return `${dayNames[date.getDay()]}, ${monthNames[date.getMonth()]} ${date.getDate()}${exam.time ? `, ${formatTime(Number(exam.time.slice(0, 2)) * 60 + Number(exam.time.slice(3)))}` : ""}${exam.place ? `, ${escapeHtml(exam.place)}` : ""}`; })()} · <strong class="${examDaysText(exam.date, now) === "Today" || examDaysText(exam.date, now) === "Tomorrow" ? "exam-close" : ""}">${examDaysText(exam.date, now)}</strong>${lastStudiedForExam(exam, studyLog, now) && examGoalProgress(exam, studyLog) ? ` · ${lastStudiedForExam(exam, studyLog, now)}` : ""}${examGoalProgress(exam, studyLog) ? ` · goal: ${examGoalProgress(exam, studyLog).text} (${examGoalProgress(exam, studyLog).percent}%). ${examPaceText(exam, studyLog, now)}` : examStudyMinutes(exam, studyLog) ? ` · ${formatDuration(examStudyMinutes(exam, studyLog))} studied over ${examStudyDays(exam, studyLog)} ${examStudyDays(exam, studyLog) === 1 ? "day" : "days"}${lastStudiedForExam(exam, studyLog, now) ? ` · ${lastStudiedForExam(exam, studyLog, now)}` : ""}` : ""}${exam.topics ? `<span class="session-note">Topics: ${escapeHtml(exam.topics)}</span>` : ""}</span><span class="exam-actions"><button class="clear-reports" data-exam-calendar="${escapeHtml(exam.name)}|${exam.date}">Calendar</button>
+        return `${dayNames[date.getDay()]}, ${monthNames[date.getMonth()]} ${date.getDate()}${exam.time ? `, ${formatTime(Number(exam.time.slice(0, 2)) * 60 + Number(exam.time.slice(3)))}` : ""}${exam.place ? `, ${escapeHtml(exam.place)}` : ""}`; })()} · <strong class="${examDaysText(exam.date, now) === "Today" || examDaysText(exam.date, now) === "Tomorrow" ? "exam-close" : ""}">${examDaysText(exam.date, now)}</strong>${lastStudiedForExam(exam, studyLog, now) && examGoalProgress(exam, studyLog) ? ` · ${lastStudiedForExam(exam, studyLog, now)}` : ""}${examGoalProgress(exam, studyLog) ? ` · goal: ${examGoalProgress(exam, studyLog).text} (${examGoalProgress(exam, studyLog).percent}%). ${examPaceText(exam, studyLog, now)}` : examStudyMinutes(exam, studyLog) ? ` · ${formatDuration(examStudyMinutes(exam, studyLog))} studied over ${examStudyDays(exam, studyLog)} ${examStudyDays(exam, studyLog) === 1 ? "day" : "days"}${lastStudiedForExam(exam, studyLog, now) ? ` · ${lastStudiedForExam(exam, studyLog, now)}` : ""}` : ""}${examTopics(exam).length ? `<span class="topic-chips" role="group" aria-label="Topics for ${escapeHtml(exam.name)}: tap one when you've reviewed it">${examTopics(exam).map((topic) =>
+          `<button class="area topic-chip" data-topic-exam="${escapeHtml(exam.name)}|${exam.date}" data-topic="${escapeHtml(topic)}" aria-pressed="${(exam.topicsDone ?? []).includes(topic)}">${(exam.topicsDone ?? []).includes(topic) ? "✓ " : ""}${escapeHtml(topic)}</button>`).join("")}
+          <span class="session-note">${topicsProgress(exam).done} of ${topicsProgress(exam).total} reviewed</span></span>` : ""}</span><span class="exam-actions"><button class="clear-reports" data-exam-calendar="${escapeHtml(exam.name)}|${exam.date}">Calendar</button>
         <button class="clear-reports" data-study-exam="${escapeHtml(exam.name)}">Study for this</button>
         <button class="clear-reports" data-topics-exam="${escapeHtml(exam.name)}|${exam.date}">${exam.topics ? "Edit topics" : "Topics"}</button>
         <button class="clear-reports" data-goal-exam="${escapeHtml(exam.name)}|${exam.date}">${exam.goalHours ? "Change goal" : "Set a goal"}</button>
@@ -7328,7 +7375,7 @@
   // takes effect, and the old values wait in this tab's session storage so Undo still works after the reload.
   const settingKeys = ["theme", "textSize", "compactList", "contrast", "clock", "units", "weather", "keepAwake", "autoNext", "cardFood", "motion", "examNote",
     "alwaysClosed", "walkPace", "pauseOnLeave", "timerChime", "breakPref", "foodPrefs", "sortMode", "mapsApp", "soundChoice", "soundVolume", "soundWithTimer",
-    "studyReminder", "studyReminderWeekdays", "dailyGoal", "studyGoal", "foodFrom"];
+    "studyReminder", "studyReminderWeekdays", "dailyGoal", "studyGoal", "foodFrom", "soundStop"];
   document.getElementById("reset-settings").addEventListener("click", () => {
     const saved = Object.fromEntries(settingKeys.map((key) => [key, readSetting(key, null)]).filter(([, value]) => value !== null));
     try {
@@ -7437,6 +7484,10 @@
     goToSpot(button.dataset.openRated);
   });
   document.getElementById("notes-filter").addEventListener("input", () => document.getElementById("settings").dispatchEvent(new Event("toggle")));
+  document.getElementById("clear-messages").addEventListener("click", () => {
+    recentMessages.splice(0);
+    document.getElementById("messages-setting").hidden = true;
+  });
   document.getElementById("copy-all-notes").addEventListener("click", () => {
     const text = notesText(spotNotes, foodNotes, allSpots, spotRatings, foodRatings);
     navigator.clipboard?.writeText(text).then(() => showToast("All your notes are copied."), () => showToast("Couldn't copy here. Use Download my notes in Backup instead."))
@@ -7495,6 +7546,14 @@
     showToast(`Opening it adds ${upcoming.length} exams to your calendar.`);
   });
   document.getElementById("exam-list").addEventListener("click", (event) => {
+    const topicChip = event.target.closest("[data-topic-exam]");
+    if (topicChip) {
+      const value = topicChip.dataset.topicExam;
+      exams = toggleTopicDone(exams, value.slice(0, value.lastIndexOf("|")), value.slice(-10), topicChip.dataset.topic);
+      saveList("exams", exams);
+      renderExams();
+      return;
+    }
     const topicsButton = event.target.closest("[data-topics-exam]");
     if (topicsButton) {
       // What to review for this exam (up to 200 letters); Enter or leaving the box saves, Esc cancels, blank removes.
@@ -7643,7 +7702,9 @@
       window.scrollTo({ top: 0 });
       pickedSpotIds = [];
       pickSpot();
-      setTimeout(() => showToast(`Your next study timer counts toward ${lastTask}. Open a spot and tap Study here.`), 4500);
+      const studyExam = exams.find((exam) => exam.name === lastTask);
+      const left = studyExam ? examTopics(studyExam).filter((topic) => !(studyExam.topicsDone ?? []).includes(topic)) : [];
+      setTimeout(() => showToast(`Your next study timer counts toward ${lastTask}.${left.length ? ` Still to review: ${left.slice(0, 3).join(", ")}${left.length > 3 ? ", and more" : ""}.` : ""} Open a spot and tap Study here.`), 4500);
       return;
     }
     const calendarButton = event.target.closest("[data-exam-calendar]");
@@ -7713,7 +7774,7 @@
     const { days, rows } = weekTable(favoritesFirst(withoutHidden(currentSpots(), hiddenSpotIds), favoriteIds), tableStart, !weekTableNext);
     box.innerHTML = `<p class="week-scroll-note">Swipe the table sideways for more days.</p><table class="week-table"><caption class="visually-hidden">${weekTableNext ? "Hours for next week" : "Hours for the next 7 days"}</caption>
       <thead><tr><th scope="col">Spot</th>${days.map((day, index) => `<th scope="col"${index === 0 ? ' class="wk-today"' : ""}>${day}</th>`).join("")}</tr></thead>
-      <tbody>${rows.map(({ spot, cells }) => `<tr><th scope="row"><button class="week-spot" data-focus-spot="${spot.id}">${favoriteIds.includes(spot.id) ? `<span aria-label="Favorite: ">★ </span>` : ""}${escapeHtml(spot.name)}</button></th>${cells
+      <tbody>${rows.map(({ spot, cells }) => `<tr${favoriteIds.includes(spot.id) ? ' class="wk-fav"' : ""}><th scope="row"><button class="week-spot" data-focus-spot="${spot.id}">${favoriteIds.includes(spot.id) ? `<span aria-label="Favorite: ">★ </span>` : ""}${escapeHtml(spot.name)}</button></th>${cells
         .map(({ text, state }, index) => {
           // Open past midnight is in bold, for late-night planning.
           const hours = hoursOn(spot, daysLater(tableStart, index));
@@ -9609,7 +9670,12 @@
     document.getElementById("sound-stop-text").hidden = !text;
     document.getElementById("sound-stop-text").textContent = text;
   }
-  document.getElementById("sound-stop").addEventListener("change", scheduleSoundStop);
+  // The Stop after choice is remembered for the next visit.
+  document.getElementById("sound-stop").value = ["0", "15", "30", "60"].includes(readSetting("soundStop", "0")) ? readSetting("soundStop", "0") : "0";
+  document.getElementById("sound-stop").addEventListener("change", (event) => {
+    writeSetting("soundStop", event.target.value);
+    scheduleSoundStop();
+  });
   setInterval(renderSoundStop, 30000);
 
   function stopSound(shouldRender = true) {
@@ -10355,7 +10421,7 @@
 
   // Reset everything this browser has saved, with a chance to undo.
   document.getElementById("reset-data").addEventListener("click", () => {
-    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "cardFood", "lastBackupNudge", "foodFrom", "motion", "examNote", "lastMonthRecap", "ratings", "foodRatings", "alwaysClosed", "walkPace", "nudgeDismissed", "noteTimes", "pauseOnLeave", "timerChime", "recentSpots", "foodPrefs", "sortMode", "breakPref", "studyReminder", "studyReminderDay", "studyReminderWeekdays", "recentFood", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
+    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "cardFood", "lastBackupNudge", "foodFrom", "motion", "examNote", "lastMonthRecap", "ratings", "foodRatings", "alwaysClosed", "walkPace", "nudgeDismissed", "noteTimes", "pauseOnLeave", "timerChime", "recentSpots", "foodPrefs", "sortMode", "breakPref", "studyReminder", "studyReminderDay", "studyReminderWeekdays", "recentFood", "soundStop", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
       "hiddenSpots", "foodFavorites", "studyLog", "dismissedHoursNotice", "mapsApp", "studyGoal", "sessionAlerts", "seenTips", "openReminders", "soundChoice", "soundVolume", "soundWithTimer"];
     let saved = {};
     try { saved = Object.fromEntries(keys.map((key) => [key, localStorage.getItem(key)])); keys.forEach((key) => localStorage.removeItem(key)); } catch { /* nothing saved */ }
