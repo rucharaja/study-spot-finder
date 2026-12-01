@@ -444,6 +444,7 @@
   .plan-check { color: var(--empty); font-weight: 700; }
   .plan-streak { color: var(--empty); font-weight: 600; }
   .plan-minutes { color: var(--muted); }
+  .plan-open { color: var(--muted); }
   .calendar-cell.plan-done-day { position: relative; }
   .calendar-cell.plan-done-day::after { content: ""; position: absolute; right: 2px; bottom: 2px; width: 5px; height: 5px; border-radius: 50%; background: var(--empty); box-shadow: 0 0 0 1px var(--card); }
   .calendar-legend .calendar-cell.plan-done-day { display: inline-block; vertical-align: middle; }
@@ -649,10 +650,11 @@
     <h2 id="whats-new-heading">What's new</h2>
     <ul>
       <li>Today's plan: write one line (press y) or use the suggested exam, Start on it, see your time on it, and build a streak.</li>
-      <li>Green dots on the study calendar mark days you finished your plan.</li>
+      <li>Green dots on the study calendar mark days you finished your plan; tap a day to see that plan.</li>
+      <li>Recent plans in Study time: tap one to use it again. Plans now come along in backups.</li>
       <li>Exams: topic checklists, how you feel about each one, and exam days on the study calendar.</li>
 
-      <li>Study time shows your semester total, weekly average, best month, and how far through the semester you are.</li>
+      <li>Study time shows your semester total, days studied, best week and month, and how far through the semester you are, with Share my semester.</li>
       <li>Reminders: when a spot closes, when food closes, when food opens, and when to leave.</li>
     </ul>
     <button class="pick-spot" id="whats-new-done">Got it</button>
@@ -900,7 +902,9 @@
       <p class="study-summary study-tasks" id="study-months" hidden></p>
       <p class="study-summary study-tasks" id="study-totals" hidden></p>
       <p class="study-summary study-tasks" id="study-plans" hidden></p>
+      <p class="study-summary study-tasks recent-plans" id="study-recent-plans" hidden></p>
       <button class="offer" id="share-week" hidden>Share my week</button>
+      <button class="offer" id="share-semester" hidden>Share my semester</button>
       <p class="study-summary report-count" id="report-count" hidden></p>
       <div class="study-chart" id="study-chart" hidden></div>
       <button class="clear-reports" id="chart-week" hidden>Show last week</button>
@@ -5412,7 +5416,8 @@
   }
 
   // A recap of last month for the first visit of a new month, or "" when there was no study.
-  function monthlyRecapText(log, spots, now) {
+  // With the days a plan was marked done, it also counts last month's.
+  function monthlyRecapText(log, spots, now, plansDone = []) {
     const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     const entries = log.filter((entry) => entry.endTime >= lastMonth.getTime() && entry.endTime < thisMonth.getTime());
@@ -5423,7 +5428,9 @@
     for (const entry of entries) bySpot[entry.spotId] = (bySpot[entry.spotId] ?? 0) + entry.minutes;
     const [topId] = Object.entries(bySpot).sort((a, b) => b[1] - a[1])[0];
     const fullMonths = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-    return `${fullMonths[lastMonth.getMonth()]}: ${formatDuration(minutes)} over ${days} ${days === 1 ? "day" : "days"}, mostly at ${spots.find((spot) => spot.id === topId)?.name ?? "a spot"}. New month, fresh start.`;
+    const monthPrefix = dateKeyFor(lastMonth).slice(0, 7);
+    const monthPlans = plansDone.filter((date) => date.startsWith(monthPrefix)).length;
+    return `${fullMonths[lastMonth.getMonth()]}: ${formatDuration(minutes)} over ${days} ${days === 1 ? "day" : "days"}, mostly at ${spots.find((spot) => spot.id === topId)?.name ?? "a spot"}.${monthPlans ? ` Plans done on ${monthPlans} ${monthPlans === 1 ? "day" : "days"}.` : ""} New month, fresh start.`;
   }
 
   // Your star ratings: { spotId: 1 to 5 }, only for spots that exist.
@@ -6039,6 +6046,57 @@
     return months.length >= 2 ? months.reduce((best, month) => (month.minutes > best.minutes ? month : best)) : null;
   }
 
+  // Past plans, { "2026-11-30": { text, done } }, keeping only well-formed days.
+  function cleanPlanLog(saved) {
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+    return Object.fromEntries(Object.entries(saved)
+      .filter(([date, entry]) => /^\d{4}-\d{2}-\d{2}$/.test(date) && entry && typeof entry.text === "string" && entry.text.trim())
+      .map(([date, entry]) => [date, { text: entry.text.trim().slice(0, 140), done: entry.done === true }]));
+  }
+  // The plan log with one day set (an empty plan removes it), the latest 60 days kept.
+  function withPlanLog(log, dateKey, text, done) {
+    const next = { ...log };
+    if (text.trim()) next[dateKey] = { text: text.trim().slice(0, 140), done: Boolean(done) };
+    else delete next[dateKey];
+    return Object.fromEntries(Object.entries(next).sort(([a], [b]) => a.localeCompare(b)).slice(-60));
+  }
+  // The latest plans before today, newest first: [{ date, text, done }].
+  function recentPlans(log, now, count = 5) {
+    const today = dateKeyFor(now);
+    return Object.entries(log).filter(([date]) => date < today).sort(([a], [b]) => b.localeCompare(a)).slice(0, count)
+      .map(([date, entry]) => ({ date, ...entry }));
+  }
+  // Days with any study since the semester started.
+  function semesterStudyDays(log, now) {
+    const start = semesterStart(now).getTime();
+    return new Set(log.filter((entry) => entry.endTime >= start && entry.endTime <= now.getTime()).map((entry) => dateKeyFor(new Date(entry.endTime)))).size;
+  }
+  // The week (Monday to Sunday) with the most study this semester, as { start, minutes }, once two weeks have some; else null.
+  function bestWeek(log, now) {
+    const start = semesterStart(now).getTime();
+    const byWeek = {};
+    for (const entry of log) {
+      if (entry.endTime < start || entry.endTime > now.getTime()) continue;
+      const key = dateKeyFor(startOfWeek(new Date(entry.endTime)));
+      byWeek[key] = (byWeek[key] ?? 0) + entry.minutes;
+    }
+    const weeks = Object.entries(byWeek);
+    if (weeks.length < 2) return null;
+    const [key, minutes] = weeks.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+    return { start: new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, Number(key.slice(8))), minutes };
+  }
+  // A message about this semester's study, for sharing, or "" with none yet.
+  function semesterShareText(log, spots, now) {
+    const start = semesterStart(now).getTime();
+    const entries = log.filter((entry) => entry.endTime >= start && entry.endTime <= now.getTime());
+    if (!entries.length) return "";
+    const bySpot = {};
+    for (const entry of entries) bySpot[entry.spotId] = (bySpot[entry.spotId] ?? 0) + entry.minutes;
+    const [topId] = Object.entries(bySpot).sort((a, b) => b[1] - a[1])[0];
+    const days = semesterStudyDays(log, now);
+    return `This semester I've studied ${formatDuration(semesterMinutes(log, now))} over ${days} ${days === 1 ? "day" : "days"}, mostly at ${spots.find((spot) => spot.id === topId)?.name ?? "a study spot"}. Found my spots with Study Spot Finder.`;
+  }
+
   // How many days of last week (Monday to Sunday) had their plan marked done.
   function plansLastWeek(dates, now) {
     const thisMonday = startOfWeek(now);
@@ -6365,6 +6423,10 @@
         foodNotes: data.foodNotes && typeof data.foodNotes === "object" ? cleanFoodNotes(data.foodNotes) : null,
         ratings: data.ratings && typeof data.ratings === "object" ? cleanRatings(data.ratings, spots) : null,
         foodRatings: data.foodRatings && typeof data.foodRatings === "object" ? cleanFoodRatings(data.foodRatings, foodPlaces) : null,
+        plans: data.plans && typeof data.plans === "object" ? {
+          done: Array.isArray(data.plans.done) ? data.plans.done.filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date)).slice(-60) : [],
+          log: cleanPlanLog(data.plans.log),
+        } : null,
       };
     } catch {
       return null;
@@ -6641,19 +6703,31 @@
     const semesterTotal = semesterMinutes(studyLog, now);
     const allTotal = allTimeMinutes(studyLog);
     const startDay = semesterStart(now);
+    const studyDays = semesterStudyDays(studyLog, now);
     document.getElementById("study-totals").hidden = allTotal === 0;
-    const semesterPart = `This semester (since ${monthNames[startDay.getMonth()]} ${startDay.getDate()}): ${semesterTotal ? formatDuration(semesterTotal) : "none yet"}`;
+    const semesterPart = `This semester (since ${monthNames[startDay.getMonth()]} ${startDay.getDate()}): ${semesterTotal ? `${formatDuration(semesterTotal)} over ${studyDays} ${studyDays === 1 ? "day" : "days"}` : "none yet"}`;
     // Plans marked done lately, once there's been at least one.
     const plansDone = readPlansDone();
     document.getElementById("study-plans").hidden = plansDone.length === 0;
     document.getElementById("study-plans").textContent = plansDone.length ? `Plans done on ${plansDoneRecently(plansDone, now)} of the last 7 days${longestPlanStreak(plansDone) >= 2 ? ` · best run ${longestPlanStreak(plansDone)} days` : ""}.` : "";
+    // The last few plans before today; tapping one makes it today's plan again.
+    const pastPlans = recentPlans(readPlanLog(), now);
+    const recentBox = document.getElementById("study-recent-plans");
+    recentBox.hidden = pastPlans.length === 0;
+    recentBox.innerHTML = pastPlans.length ? `Recent plans (tap to use again): ${pastPlans.map(({ date, text, done }) => {
+      const day = new Date(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8)));
+      return `<span class="${done ? "plan-check" : "plan-open"}" aria-label="${done ? "Done" : "Not marked done"}">${done ? "✓" : "○"}</span> <button class="link-button" data-reuse-plan="${escapeHtml(text)}">${escapeHtml(text)}</button> (${dayNames[day.getDay()]})`;
+    }).join(" · ")}` : "";
+    document.getElementById("share-semester").hidden = !semesterShareText(studyLog, allSpots, now);
     const weekly = semesterWeeklyAverage(studyLog, now);
     const daysLeft = semesterDaysLeft(now);
     const topMonth = bestMonth(studyLog, now);
+    const topWeek = bestWeek(studyLog, now);
     document.getElementById("study-totals").textContent = [
       `${semesterPart}${weekly ? `, about ${formatDuration(weekly)} a week${weekVersusAverage(studyLog, now) ? ` (this week is ${weekVersusAverage(studyLog, now) === "above" ? "ahead of" : "behind"} that so far)` : ""}` : ""}`,
       allTotal === semesterTotal ? "" : `All time: ${formatDuration(allTotal)}`,
       topMonth ? `Best month: ${topMonth.label} (${formatDuration(topMonth.minutes)})` : "",
+      topWeek ? `Best week: ${monthNames[topWeek.start.getMonth()]} ${topWeek.start.getDate()} (${formatDuration(topWeek.minutes)})` : "",
       daysLeft !== null && daysLeft <= 60 ? `${daysLeft === 0 ? "Last day of the semester" : `${daysLeft} ${daysLeft === 1 ? "day" : "days"} left in the semester`} (${semesterProgress(now)}% through)` : "",
     ].filter(Boolean).join(" · ");
     document.getElementById("study-months").textContent = `By month: ${months.map(({ label, minutes }) => `${label} ${shortDuration(minutes)}`).join(" · ")}`;
@@ -6747,6 +6821,16 @@
     writeSetting("plansDone", JSON.stringify(withPlanDone(readPlansDone(), dateKey, done)));
   }
 
+  // Past plans by day, for the calendar and Recent plans.
+  function readPlanLog() {
+    try { return cleanPlanLog(JSON.parse(readSetting("planLog", "{}"))); } catch { return {}; }
+  }
+  // Saves today's (or yesterday's) plan, and keeps it in the plan log too.
+  function writePlan(plan) {
+    writeSetting("todayPlan", JSON.stringify(plan));
+    writeSetting("planLog", JSON.stringify(withPlanLog(readPlanLog(), plan.date, plan.text ?? "", plan.done)));
+  }
+
   // The saved plan, { date, text, done }, or null.
   function readSavedPlan() {
     try { return JSON.parse(readSetting("todayPlan", "null")); } catch { return null; }
@@ -6821,7 +6905,7 @@
     }
     if (button.dataset.action === "toggle-plan-done") {
       const saved = readSavedPlan();
-      writeSetting("todayPlan", JSON.stringify({ ...saved, done: !saved.done }));
+      writePlan({ ...saved, done: !saved.done });
       markPlanDone(saved.date, !saved.done);
       renderTodayNotes(campusNow());
       renderStudyTime();
@@ -6832,7 +6916,7 @@
     if (button.dataset.action === "yesterday-done") {
       // Counts yesterday for the streak; the prompt then gives way to today's empty plan.
       const saved = readSavedPlan();
-      writeSetting("todayPlan", JSON.stringify({ ...saved, done: true }));
+      writePlan({ ...saved, done: true });
       markPlanDone(saved.date, true);
       renderTodayNotes(campusNow());
       renderStudyTime();
@@ -6840,7 +6924,7 @@
       return;
     }
     if (button.dataset.action === "use-suggestion") {
-      writeSetting("todayPlan", JSON.stringify({ date: dateKeyFor(new Date()), text: button.dataset.plan.slice(0, 140) }));
+      writePlan({ date: dateKeyFor(new Date()), text: button.dataset.plan.slice(0, 140) });
       renderTodayNotes(campusNow());
       showToast(`Today's plan: ${button.dataset.plan}.`);
       return;
@@ -6856,7 +6940,7 @@
     if (button.dataset.action === "carry-plan" || button.dataset.action === "drop-plan") {
       // Starting fresh saves an empty plan for today, so the question doesn't come back.
       const carried = button.dataset.action === "carry-plan" ? readSavedPlan().text : "";
-      writeSetting("todayPlan", JSON.stringify({ date: dateKeyFor(new Date()), text: carried }));
+      writePlan({ date: dateKeyFor(new Date()), text: carried });
       renderTodayNotes(campusNow());
       showToast(carried ? "Yesterday's plan is today's plan." : "Fresh start. Write today's plan when you're ready.");
       return;
@@ -6881,7 +6965,7 @@
           const text = box.value.trim().slice(0, 140);
           // A changed plan isn't done yet; an unchanged one keeps its check.
           const keepDone = Boolean(before && before.date === dateKeyFor(new Date()) && before.text === text && before.done);
-          writeSetting("todayPlan", JSON.stringify({ date: dateKeyFor(new Date()), text, ...(keepDone ? { done: true } : {}) }));
+          writePlan({ date: dateKeyFor(new Date()), text, ...(keepDone ? { done: true } : {}) });
           if (!keepDone) markPlanDone(dateKeyFor(new Date()), false);
         }
         renderTodayNotes(campusNow());
@@ -8076,7 +8160,7 @@
       // The next timer is logged for this exam; then the app picks a good open spot to do it at.
       lastTask = studyButton.dataset.studyExam;
       // With no plan yet today, studying for the exam becomes the plan.
-      if (!planForToday(readSavedPlan(), new Date())) writeSetting("todayPlan", JSON.stringify({ date: dateKeyFor(new Date()), text: `Study for ${lastTask}`.slice(0, 140) }));
+      if (!planForToday(readSavedPlan(), new Date())) writePlan({ date: dateKeyFor(new Date()), text: `Study for ${lastTask}`.slice(0, 140) });
       document.getElementById("settings").open = false;
       window.scrollTo({ top: 0 });
       pickedSpotIds = [];
@@ -9161,7 +9245,7 @@
   });
 
   // What's new shows once for people who have used the app before (they've seen How it works), until they dismiss it.
-  const WHATS_NEW_VERSION = "2026-11-30d";
+  const WHATS_NEW_VERSION = "2026-11-30e";
   try {
     document.getElementById("whats-new").hidden = !(localStorage.getItem("seenTips") === "yes" && localStorage.getItem("seenWhatsNew") !== WHATS_NEW_VERSION);
   } catch { /* storage unavailable: skip it */ }
@@ -9813,7 +9897,7 @@
 
   // A backup file holds the same code, so restoring one goes through the same checks and Undo.
   document.getElementById("save-backup-file").addEventListener("click", () => {
-    const code = makeBackup({ favorites: favoriteIds, history: reportHistory, notes: spotNotes, reports, hidden: hiddenSpotIds, foodFavorites: foodFavoriteKeys, studyLog, exams, foodNotes, ratings: spotRatings, foodRatings });
+    const code = makeBackup({ favorites: favoriteIds, history: reportHistory, notes: spotNotes, reports, hidden: hiddenSpotIds, foodFavorites: foodFavoriteKeys, studyLog, exams, foodNotes, ratings: spotRatings, foodRatings, plans: { done: readPlansDone(), log: readPlanLog() } });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([code], { type: "text/plain" }));
     link.download = backupFileName(new Date());
@@ -9836,7 +9920,7 @@
   });
 
   document.getElementById("copy-backup").addEventListener("click", async () => {
-    const code = makeBackup({ favorites: favoriteIds, history: reportHistory, notes: spotNotes, reports, hidden: hiddenSpotIds, foodFavorites: foodFavoriteKeys, studyLog, exams, foodNotes, ratings: spotRatings, foodRatings });
+    const code = makeBackup({ favorites: favoriteIds, history: reportHistory, notes: spotNotes, reports, hidden: hiddenSpotIds, foodFavorites: foodFavoriteKeys, studyLog, exams, foodNotes, ratings: spotRatings, foodRatings, plans: { done: readPlansDone(), log: readPlanLog() } });
     const box = document.getElementById("backup-code");
     try {
       await navigator.clipboard.writeText(code);
@@ -9870,13 +9954,15 @@
       showToast("That isn't a backup code. Copy it again from your other device.");
       return;
     }
-    const before = { favorites: favoriteIds, history: reportHistory, notes: spotNotes, reports, hidden: hiddenSpotIds, foodFavorites: foodFavoriteKeys, studyLog, exams, foodNotes, ratings: spotRatings, foodRatings };
+    const before = { favorites: favoriteIds, history: reportHistory, notes: spotNotes, reports, hidden: hiddenSpotIds, foodFavorites: foodFavoriteKeys, studyLog, exams, foodNotes, ratings: spotRatings, foodRatings,
+      plans: { done: readPlansDone(), log: readPlanLog() } };
     const apply = (data) => {
       // Parts an older backup doesn't have (null) stay as they are on this device.
       if (data.exams) { exams = data.exams; saveList("exams", exams); renderExams(); }
       if (data.foodNotes) { foodNotes = data.foodNotes; try { localStorage.setItem("foodNotes", JSON.stringify(foodNotes)); } catch { /* storage unavailable */ } }
       if (data.ratings) { spotRatings = data.ratings; saveRatings(); }
       if (data.foodRatings) { foodRatings = data.foodRatings; saveFoodRatings(); }
+      if (data.plans) { writeSetting("plansDone", JSON.stringify(data.plans.done)); writeSetting("planLog", JSON.stringify(data.plans.log)); renderTodayNotes(campusNow()); }
       favoriteIds = data.favorites;
       reportHistory = data.history;
       spotNotes = data.notes;
@@ -9900,7 +9986,7 @@
     // Names only the parts that had something in them, so the message says what actually came back.
     const parts = [count(restored.favorites.length, "favorite"), count(Object.keys(restored.notes).length, "note"), count(restored.history.length, "history report"),
       count(restored.studyLog.length, "study session"), restored.exams ? count(restored.exams.length, "exam") : "", restored.ratings ? count(Object.keys(restored.ratings).length, "rating") : "",
-      restored.foodRatings ? count(Object.keys(restored.foodRatings).length, "food rating") : ""]
+      restored.foodRatings ? count(Object.keys(restored.foodRatings).length, "food rating") : "", restored.plans ? count(Object.keys(restored.plans.log).length, "plan") : ""]
       .filter((part) => part && !part.startsWith("0 "));
     showToast(parts.length ? `Restored ${parts.length > 2 ? `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1)}` : parts.join(" and ")}.` : "Restored the backup. It didn't have anything saved in it.", () => {
       apply(before);
@@ -10226,7 +10312,8 @@
     const cell = event.target.closest("[data-calendar-day]");
     if (!cell) return;
     const [year, month, day] = cell.dataset.calendarDay.split("-").map(Number);
-    showToast(dayDetailText(studyLog, allSpots, new Date(year, month - 1, day)));
+    const dayPlan = readPlanLog()[cell.dataset.calendarDay];
+    showToast(`${dayDetailText(studyLog, allSpots, new Date(year, month - 1, day))}${dayPlan ? ` Plan: ${dayPlan.text}${dayPlan.done ? " (done)" : " (not marked done)"}.` : ""}`);
   });
   // Logging a session by hand, for study done without the timer. It defaults to now, at the spot you were last at.
   document.getElementById("log-time-toggle").addEventListener("click", (event) => {
@@ -10270,6 +10357,14 @@
       renderStudyTime();
       render();
     });
+  });
+  document.getElementById("share-semester").addEventListener("click", () => shareText(semesterShareText(studyLog, allSpots, new Date())));
+  document.getElementById("study-recent-plans").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-reuse-plan]");
+    if (!button) return;
+    writePlan({ date: dateKeyFor(new Date()), text: button.dataset.reusePlan });
+    renderTodayNotes(campusNow());
+    showToast(`Today's plan: ${button.dataset.reusePlan}.`);
   });
   document.getElementById("recap-again").addEventListener("click", () => showToast(weeklyRecapText(studyLog, allSpots, new Date(), studyGoalHours, readPlansDone())));
   document.getElementById("chart-week").addEventListener("click", () => {
@@ -10853,7 +10948,7 @@
 
   // Reset everything this browser has saved, with a chance to undo.
   document.getElementById("reset-data").addEventListener("click", () => {
-    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "cardFood", "lastBackupNudge", "foodFrom", "motion", "examNote", "lastMonthRecap", "ratings", "foodRatings", "alwaysClosed", "walkPace", "nudgeDismissed", "noteTimes", "pauseOnLeave", "timerChime", "recentSpots", "foodPrefs", "sortMode", "breakPref", "studyReminder", "studyReminderDay", "studyReminderWeekdays", "recentFood", "soundStop", "todayPlan", "plansDone", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
+    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "cardFood", "lastBackupNudge", "foodFrom", "motion", "examNote", "lastMonthRecap", "ratings", "foodRatings", "alwaysClosed", "walkPace", "nudgeDismissed", "noteTimes", "pauseOnLeave", "timerChime", "recentSpots", "foodPrefs", "sortMode", "breakPref", "studyReminder", "studyReminderDay", "studyReminderWeekdays", "recentFood", "soundStop", "todayPlan", "plansDone", "planLog", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
       "hiddenSpots", "foodFavorites", "studyLog", "dismissedHoursNotice", "mapsApp", "studyGoal", "sessionAlerts", "seenTips", "openReminders", "soundChoice", "soundVolume", "soundWithTimer"];
     let saved = {};
     try { saved = Object.fromEntries(keys.map((key) => [key, localStorage.getItem(key)])); keys.forEach((key) => localStorage.removeItem(key)); } catch { /* nothing saved */ }
@@ -11174,7 +11269,7 @@
     // The first visit of a month gets last month's recap instead, since it covers the most.
     const monthKey = today.slice(0, 7);
     // Only in a month's first week, so a late first visit doesn't recap a month that's long over.
-    const monthly = localStorage.getItem("lastMonthRecap") !== monthKey && new Date().getDate() <= 7 ? monthlyRecapText(studyLog, allSpots, new Date()) : "";
+    const monthly = localStorage.getItem("lastMonthRecap") !== monthKey && new Date().getDate() <= 7 ? monthlyRecapText(studyLog, allSpots, new Date(), readPlansDone()) : "";
     localStorage.setItem("lastMonthRecap", monthKey);
     const recap = monthly || weekly || (localStorage.getItem("lastRecapDay") !== today ? dailyRecap(studyLog, allSpots, new Date(), dailyGoalMinutes) : "");
     if (recap) setTimeout(() => showToast(recap), 1200);
