@@ -442,6 +442,8 @@
   .today-plan { overflow-wrap: anywhere; }
   .today-plan.plan-done .plan-text { text-decoration: line-through; color: var(--muted); }
   .plan-check { color: var(--empty); font-weight: 700; }
+  .plan-streak { color: var(--empty); font-weight: 600; }
+  .wk-day[aria-pressed="true"] { background: var(--accent); color: #fff; border-radius: 6px; padding: 0 4px; text-decoration: none; }
   .settings-soon { color: var(--accent); font-weight: 600; font-size: .9rem; }
   #exam-list li.exam-near { border-left: 3px solid var(--illini-orange); padding-left: 8px; }
   .day-summary { margin: 0 0 6px; color: var(--muted); font-size: .85rem; }
@@ -642,10 +644,10 @@
   <section class="tips whats-new" id="whats-new" aria-labelledby="whats-new-heading" hidden>
     <h2 id="whats-new-heading">What's new</h2>
     <ul>
-      <li>Today's plan: write one line for the day, mark it done, and carry it over if you didn't finish.</li>
+      <li>Today's plan: write one line for the day (press y), Start on it, mark it done, and build a streak.</li>
       <li>Exams: topic checklists, how you feel about each one, and exam days on the study calendar.</li>
       <li>Tap a day in the week table to see what's open that day.</li>
-      <li>Study time shows your semester and all-time totals.</li>
+      <li>Study time shows your semester total, weekly average, best month, and days left in the semester.</li>
       <li>Reminders: when a spot closes, when food closes, when food opens, and when to leave.</li>
     </ul>
     <button class="pick-spot" id="whats-new-done">Got it</button>
@@ -5984,8 +5986,8 @@
   }
 
   // A message about today's study, for sharing, or "" with none yet.
-  // With a plan for today, the message ends with it.
-  function todayShareText(log, spots, now, plan = "") {
+  // With a plan for today, the message ends with it, and says when it's done.
+  function todayShareText(log, spots, now, plan = "", planDone = false) {
     const today = log.filter((entry) => dateKeyFor(new Date(entry.endTime)) === dateKeyFor(now));
     if (!today.length) return "";
     const minutes = today.reduce((total, entry) => total + entry.minutes, 0);
@@ -5993,7 +5995,7 @@
     for (const entry of today) bySpot[entry.spotId] = (bySpot[entry.spotId] ?? 0) + entry.minutes;
     const [topId] = Object.entries(bySpot).sort((a, b) => b[1] - a[1])[0];
     const task = mainTask(today);
-    return `Today I studied ${formatDuration(minutes)} at ${spots.find((spot) => spot.id === topId)?.name ?? "a study spot"}${task ? `, working on ${task}` : ""}.${plan ? ` Today's plan: ${plan.replace(/[.!?\s]+$/, "")}.` : ""} Found my spot with Study Spot Finder.`;
+    return `Today I studied ${formatDuration(minutes)} at ${spots.find((spot) => spot.id === topId)?.name ?? "a study spot"}${task ? `, working on ${task}` : ""}.${plan ? ` Today's plan${planDone ? " (done)" : ""}: ${plan.replace(/[.!?\s]+$/, "")}.` : ""} Found my spot with Study Spot Finder.`;
   }
 
   // When this semester started, roughly: August 20 for fall (August to December), January 10 for spring and summer.
@@ -6007,6 +6009,44 @@
   }
   function allTimeMinutes(log) {
     return log.reduce((total, entry) => total + entry.minutes, 0);
+  }
+
+  // Roughly when this semester ends: December 18 for fall, May 15 for spring.
+  function semesterEnd(now) {
+    return now.getMonth() >= 7 ? new Date(now.getFullYear(), 11, 18) : new Date(now.getFullYear(), 4, 15);
+  }
+  // Whole days left in the semester, or null once it has ended.
+  function semesterDaysLeft(now) {
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const days = Math.round((semesterEnd(now) - today) / 86400000);
+    return days >= 0 ? days : null;
+  }
+  // Average minutes a week this semester, counting the current week as a whole week.
+  function semesterWeeklyAverage(log, now) {
+    const weeks = Math.max(1, Math.ceil((now - semesterStart(now)) / (7 * 86400000)));
+    return Math.round(semesterMinutes(log, now) / weeks);
+  }
+  // The month with the most study in the last year, as { label, minutes }, once at least two months have some; else null.
+  function bestMonth(log, now) {
+    const months = monthlyTotals(log, now, 12).filter(({ minutes }) => minutes > 0);
+    return months.length >= 2 ? months.reduce((best, month) => (month.minutes > best.minutes ? month : best)) : null;
+  }
+
+  // The days a plan was marked done (date keys), with one day added or removed, the latest 60 kept.
+  function withPlanDone(dates, dateKey, done) {
+    const others = dates.filter((date) => date !== dateKey);
+    return (done ? [...others, dateKey] : others).sort().slice(-60);
+  }
+  // Days in a row a plan was marked done, counting today once it's done.
+  function planDoneStreak(dates, now) {
+    const done = new Set(dates);
+    let daysBack = done.has(dateKeyFor(now)) ? 0 : 1;
+    let streak = 0;
+    while (done.has(dateKeyFor(daysLater(now, -daysBack)))) {
+      streak += 1;
+      daysBack += 1;
+    }
+    return streak;
   }
 
   // Yesterday's plan when it wasn't marked done, to offer carrying it over, or "".
@@ -6552,7 +6592,15 @@
     const startDay = semesterStart(now);
     document.getElementById("study-totals").hidden = allTotal === 0;
     const semesterPart = `This semester (since ${monthNames[startDay.getMonth()]} ${startDay.getDate()}): ${semesterTotal ? formatDuration(semesterTotal) : "none yet"}`;
-    document.getElementById("study-totals").textContent = allTotal === semesterTotal ? semesterPart : `${semesterPart} · All time: ${formatDuration(allTotal)}`;
+    const weekly = semesterWeeklyAverage(studyLog, now);
+    const daysLeft = semesterDaysLeft(now);
+    const topMonth = bestMonth(studyLog, now);
+    document.getElementById("study-totals").textContent = [
+      `${semesterPart}${weekly ? `, about ${formatDuration(weekly)} a week` : ""}`,
+      allTotal === semesterTotal ? "" : `All time: ${formatDuration(allTotal)}`,
+      topMonth ? `Best month: ${topMonth.label} (${formatDuration(topMonth.minutes)})` : "",
+      daysLeft !== null && daysLeft <= 60 ? `${daysLeft === 0 ? "Last day of the semester" : `${daysLeft} ${daysLeft === 1 ? "day" : "days"} left in the semester`}` : "",
+    ].filter(Boolean).join(" · ");
     document.getElementById("study-months").textContent = `By month: ${months.map(({ label, minutes }) => `${label} ${shortDuration(minutes)}`).join(" · ")}`;
     const lateShare = lateNightShare(studyLog);
     const basePattern = studyPatternText(studyLog);
@@ -6632,6 +6680,17 @@
     document.getElementById("goal-text").textContent = `${progress.text}${onTrack ? ` ${onTrack}` : ""}${pace ? ` ${pace}` : ""}${goalStreakText(goalStreak, progress.percent >= 100)}`;
   }
 
+  // The days a plan was marked done, as date keys.
+  function readPlansDone() {
+    try {
+      const dates = JSON.parse(readSetting("plansDone", "[]"));
+      return Array.isArray(dates) ? dates.filter((date) => typeof date === "string") : [];
+    } catch { return []; }
+  }
+  function markPlanDone(dateKey, done) {
+    writeSetting("plansDone", JSON.stringify(withPlanDone(readPlansDone(), dateKey, done)));
+  }
+
   // The saved plan, { date, text, done }, or null.
   function readSavedPlan() {
     try { return JSON.parse(readSetting("todayPlan", "null")); } catch { return null; }
@@ -6666,10 +6725,13 @@
     const plan = planForToday(savedPlan, new Date());
     const planDone = Boolean(plan && savedPlan.done);
     const carryOver = unfinishedYesterdayPlan(savedPlan, new Date());
+    const planStreak = planDoneStreak(readPlansDone(), new Date());
     // First-time visitors don't get the empty "Write today's plan" prompt; it appears once they've seen How it works.
     const planLine = carryOver ? `<p class="day-summary today-plan">Yesterday's plan wasn't marked done: <span class="plan-text">${escapeHtml(carryOver)}</span>
-        <button class="link-button" data-action="carry-plan">Carry it over to today</button> <button class="link-button" data-action="drop-plan">Start fresh</button></p>`
+        <button class="link-button" data-action="carry-plan">Carry it over to today</button> <button class="link-button" data-action="yesterday-done">I did finish it</button> <button class="link-button" data-action="drop-plan">Start fresh</button></p>`
       : plan || readSetting("seenTips", null) === "yes" ? `<p class="day-summary today-plan${planDone ? " plan-done" : ""}">${plan ? `${planDone ? `<span class="plan-check" aria-hidden="true">✓ </span>` : ""}<strong>Today's plan:</strong> <span class="plan-text">${escapeHtml(plan)}</span>
+        ${planStreak >= 2 ? `<span class="plan-streak">Plans done ${planStreak} days in a row.</span>` : ""}
+        ${planDone || studySession ? "" : `<button class="link-button" data-action="start-plan">Start on it</button>`}
         <button class="link-button" data-action="toggle-plan-done" aria-pressed="${planDone}">${planDone ? "Not done yet" : "Mark done"}</button> <button class="link-button" data-action="edit-plan">Edit</button>`
       : `<button class="link-button" data-action="edit-plan">+ Write today's plan</button>`}</p>` : "";
     panel.innerHTML = `${notice}${firstLine}${nudgeLine}${summaryLine}${planLine}<div class="today-row">
@@ -6691,14 +6753,35 @@
       return;
     }
     if (button.dataset.action === "share-today") {
-      shareText(todayShareText(studyLog, allSpots, new Date(), planForToday(readSavedPlan(), new Date())));
+      const saved = readSavedPlan();
+      const plan = planForToday(saved, new Date());
+      shareText(todayShareText(studyLog, allSpots, new Date(), plan, Boolean(plan && saved.done)));
       return;
     }
     if (button.dataset.action === "toggle-plan-done") {
       const saved = readSavedPlan();
       writeSetting("todayPlan", JSON.stringify({ ...saved, done: !saved.done }));
+      markPlanDone(saved.date, !saved.done);
       renderTodayNotes(campusNow());
-      showToast(saved.done ? "Plan marked not done." : "Plan done. Nice work!");
+      const streak = planDoneStreak(readPlansDone(), new Date());
+      showToast(saved.done ? "Plan marked not done." : `Plan done. Nice work!${streak >= 2 ? ` That's ${streak} days in a row.` : ""}`);
+      return;
+    }
+    if (button.dataset.action === "yesterday-done") {
+      // Counts yesterday for the streak; the prompt then gives way to today's empty plan.
+      const saved = readSavedPlan();
+      writeSetting("todayPlan", JSON.stringify({ ...saved, done: true }));
+      markPlanDone(saved.date, true);
+      renderTodayNotes(campusNow());
+      showToast("Yesterday's plan marked done. Write today's when you're ready.");
+      return;
+    }
+    if (button.dataset.action === "start-plan") {
+      // Like "Study for this" on an exam: the plan becomes the next timer's task, and the app picks a spot.
+      lastTask = planForToday(readSavedPlan(), new Date()).slice(0, TASK_LIMIT);
+      pickedSpotIds = [];
+      pickSpot();
+      setTimeout(() => showToast(`Your next study timer is for "${lastTask}". Open a spot and tap Study here.`), 4500);
       return;
     }
     if (button.dataset.action === "carry-plan" || button.dataset.action === "drop-plan") {
@@ -6730,6 +6813,7 @@
           // A changed plan isn't done yet; an unchanged one keeps its check.
           const keepDone = Boolean(before && before.date === dateKeyFor(new Date()) && before.text === text && before.done);
           writeSetting("todayPlan", JSON.stringify({ date: dateKeyFor(new Date()), text, ...(keepDone ? { done: true } : {}) }));
+          if (!keepDone) markPlanDone(dateKeyFor(new Date()), false);
         }
         renderTodayNotes(campusNow());
       };
@@ -7262,6 +7346,7 @@
       }
       applyViewTime();
       document.getElementById("spot-list").scrollIntoView({ behavior: prefersLessMotion() ? "auto" : "smooth", block: "start" });
+      renderWeekTable();
       showToast(viewTime ? `Showing what's open on ${header.textContent} at ${formatTime(14 * 60)}.` : "Showing what's open now.");
       return;
     }
@@ -7994,9 +8079,11 @@
     const box = document.getElementById("week-table");
     if (box.hidden) return;
     const tableStart = weekTableNext ? daysLater(campusNow(), 7) : campusNow();
+    // The day the list is showing, highlighted in the header (none when it shows now).
+    const viewedHeaderDay = viewTime ? Math.round((new Date(viewTime.getFullYear(), viewTime.getMonth(), viewTime.getDate()) - new Date(tableStart.getFullYear(), tableStart.getMonth(), tableStart.getDate())) / 86400000) : -1;
     const { days, rows } = weekTable(favoritesFirst(withoutHidden(currentSpots(), hiddenSpotIds), favoriteIds), tableStart, !weekTableNext);
     box.innerHTML = `<p class="week-scroll-note">Swipe the table sideways for more days.</p><table class="week-table"><caption class="visually-hidden">${weekTableNext ? "Hours for next week" : "Hours for the next 7 days"}</caption>
-      <thead><tr><th scope="col">Spot</th>${days.map((day, index) => `<th scope="col"${index === 0 ? ' class="wk-today"' : ""}><button class="wk-day" data-plan-header-day="${index}" aria-label="See what's open ${day}">${day}</button><span class="wk-count">${openCountsByDay(rows)[index]} open</span></th>`).join("")}</tr></thead>
+      <thead><tr><th scope="col">Spot</th>${days.map((day, index) => `<th scope="col"${index === 0 ? ' class="wk-today"' : ""}><button class="wk-day" data-plan-header-day="${index}" aria-pressed="${viewedHeaderDay === index}" aria-label="See what's open ${day}">${day}</button><span class="wk-count">${openCountsByDay(rows)[index]} open</span></th>`).join("")}</tr></thead>
       <tbody>${rows.map(({ spot, cells }) => `<tr${favoriteIds.includes(spot.id) ? ' class="wk-fav"' : ""}><th scope="row"><button class="week-spot" data-focus-spot="${spot.id}">${favoriteIds.includes(spot.id) ? `<span aria-label="Favorite: ">★ </span>` : ""}${escapeHtml(spot.name)}</button></th>${cells
         .map(({ text, state }, index) => {
           // Open past midnight is in bold, for late-night planning.
@@ -9003,7 +9090,7 @@
   });
 
   // What's new shows once for people who have used the app before (they've seen How it works), until they dismiss it.
-  const WHATS_NEW_VERSION = "2026-11-30b";
+  const WHATS_NEW_VERSION = "2026-11-30c";
   try {
     document.getElementById("whats-new").hidden = !(localStorage.getItem("seenTips") === "yes" && localStorage.getItem("seenWhatsNew") !== WHATS_NEW_VERSION);
   } catch { /* storage unavailable: skip it */ }
@@ -10695,7 +10782,7 @@
 
   // Reset everything this browser has saved, with a chance to undo.
   document.getElementById("reset-data").addEventListener("click", () => {
-    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "cardFood", "lastBackupNudge", "foodFrom", "motion", "examNote", "lastMonthRecap", "ratings", "foodRatings", "alwaysClosed", "walkPace", "nudgeDismissed", "noteTimes", "pauseOnLeave", "timerChime", "recentSpots", "foodPrefs", "sortMode", "breakPref", "studyReminder", "studyReminderDay", "studyReminderWeekdays", "recentFood", "soundStop", "todayPlan", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
+    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "cardFood", "lastBackupNudge", "foodFrom", "motion", "examNote", "lastMonthRecap", "ratings", "foodRatings", "alwaysClosed", "walkPace", "nudgeDismissed", "noteTimes", "pauseOnLeave", "timerChime", "recentSpots", "foodPrefs", "sortMode", "breakPref", "studyReminder", "studyReminderDay", "studyReminderWeekdays", "recentFood", "soundStop", "todayPlan", "plansDone", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
       "hiddenSpots", "foodFavorites", "studyLog", "dismissedHoursNotice", "mapsApp", "studyGoal", "sessionAlerts", "seenTips", "openReminders", "soundChoice", "soundVolume", "soundWithTimer"];
     let saved = {};
     try { saved = Object.fromEntries(keys.map((key) => [key, localStorage.getItem(key)])); keys.forEach((key) => localStorage.removeItem(key)); } catch { /* nothing saved */ }
@@ -10773,7 +10860,7 @@
     ["Panels", [["m", "Open or close the map"], ["f", "Open or close Food"], ["w", "This week's hours for every spot"], ["x", "Close Map, Food, Filters, and Sounds"],
       ["s", "Open Settings"], ["g", "Back to the top"], ["d", "Switch the theme (device, light, dark)"]]],
     ["The open spot", [["t", "Start a 25-minute timer there"], ["r", "Rate it"], ["n", "Write a note on it"]]],
-    ["Study time", [["k", "Pause or resume the timer"], ["a", "Study again (your last session)"], ["l", "Log study time without the timer"], ["e", "Add an exam"]]],
+    ["Study time", [["k", "Pause or resume the timer"], ["a", "Study again (your last session)"], ["l", "Log study time without the timer"], ["e", "Add an exam"], ["y", "Write or edit today's plan"]]],
     ["Help", [["?", "Show this list"], ["h", "Show How it works"]]],
   ];
   function showShortcuts() {
@@ -10850,6 +10937,11 @@
       r: () => {
         const star = document.querySelector(".spot.expanded .rating-star");
         if (star) { star.focus(); star.scrollIntoView({ block: "center" }); } else showToast("Open a spot first, then press r to rate it.");
+      },
+      y: () => {
+        window.scrollTo({ top: 0, behavior: prefersLessMotion() ? "auto" : "smooth" });
+        const edit = document.querySelector('#today-notes [data-action="edit-plan"]');
+        if (edit) edit.click(); else showToast("Answer yesterday's plan question first, then press y.");
       },
       l: () => {
         openSettingsAt("settings-study");
