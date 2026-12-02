@@ -419,6 +419,8 @@
   .custom-goal input, .custom-goal select { width: 100%; min-height: 40px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border);
     background: var(--card); color: var(--text); font: inherit; font-size: 1rem; }
   .custom-goal .offer { justify-self: start; }
+  /* Checkboxes inside these forms keep their normal size (the rule above is for text boxes). */
+  .custom-goal input[type="checkbox"] { width: auto; min-height: 0; padding: 0; }
   .week-table td.wk-late { font-weight: 800; }
   button.week-cell { min-height: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; }
   button.week-cell:hover { text-decoration: underline; }
@@ -447,6 +449,8 @@
   .plan-open { color: var(--muted); }
   .plan-risk { color: var(--illini-orange); font-weight: 600; }
   .plan-now { color: var(--empty); font-weight: 600; }
+  .studied-badge { display: block; color: var(--muted); font-size: .85rem; }
+  .studied-badge::before { content: "⏱ "; }
   .link-button.plan-edit-text { text-decoration: none; color: inherit; font-weight: inherit; text-align: left; }
   .plan-dots { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
   .plan-dot { display: inline-flex; flex-direction: column; align-items: center; font-size: .75rem; color: var(--muted); }
@@ -660,17 +664,11 @@
   <section class="tips whats-new" id="whats-new" aria-labelledby="whats-new-heading" hidden>
     <h2 id="whats-new-heading">What's new</h2>
     <ul>
-      <li>Today's plan: write one line (press y) or use the suggested exam, Start on it, see your time on it, and build a streak.</li>
-      <li>Green dots on the study calendar mark days you finished your plan; tap a day to see that plan.</li>
-      <li>Plan tomorrow from 6pm, Shift+Y marks today's plan done, and Recent plans can be reused, downloaded, or cleared.</li>
+      <li>A semester goal in Study time, with the weekly pace to reach it, and your usual study day as a one-tap daily goal.</li>
+      <li>Sort spots by Most studied, and cards show your time at each spot this week.</li>
       <li>Each spot shows its open hours this week, late nights, when it opens next, the walk from your last spot, and your habits there.</li>
-      <li>Exams and spots: "Make it today's plan", plus an Exam week heads-up.</li>
-      <li>Plans you write often show up as one-tap choices, and Recent plans show the time you spent on each.</li>
-      <li>This week's plans as dots in Study time, a 9pm reminder if today's plan isn't done, and "Same as yesterday" when writing one.</li>
-      <li>Exams: topic checklists, how you feel about each one, and exam days on the study calendar.</li>
-
-      <li>Study time shows your semester total, days studied, best week and month, and how far through the semester you are, with Share my semester.</li>
-      <li>Reminders: when a spot closes, when food closes, when food opens, and when to leave.</li>
+      <li>Today's plan: write one line (press y), plan tomorrow from 6pm, build a streak, and see this week's plans as dots in Study time.</li>
+      <li>Exams: topic checklists, an Exam week heads-up, and "Make it today's plan".</li>
     </ul>
     <button class="pick-spot" id="whats-new-done">Got it</button>
   </section>
@@ -835,6 +833,7 @@
         <button class="offer" data-sort="longest" aria-pressed="false">Open longest</button>
         <button class="offer" data-sort="name" aria-pressed="false">Name A–Z</button>
         <button class="offer" data-sort="rating" aria-pressed="false">My rating</button>
+        <button class="offer" data-sort="studied" aria-pressed="false">Most studied</button>
       </div>
       <div class="closest-result" id="sort-location-result" role="status"></div>
     </div>
@@ -979,6 +978,18 @@
       <div class="goal-progress" id="goal-progress" hidden>
         <div class="goal-bar" role="progressbar" aria-labelledby="goal-text" aria-valuemin="0" aria-valuemax="100"><span></span></div>
         <p class="map-note" id="goal-text"></p>
+      </div>
+      <p class="map-note" id="typical-day" hidden></p>
+      <div class="custom-goal semester-goal">
+        <label for="semester-goal-hours">Semester goal (hours, 10–500)</label>
+        <input type="number" id="semester-goal-hours" inputmode="numeric" min="10" max="500" step="1">
+        <button class="offer" id="semester-goal-save">Set goal</button>
+        <button class="clear-reports" id="semester-goal-clear" hidden>Clear the semester goal</button>
+        <p class="location-problem" id="semester-goal-error" role="alert" hidden>Pick a whole number of hours from 10 to 500.</p>
+      </div>
+      <div class="goal-progress" id="semester-goal-progress" hidden>
+        <div class="goal-bar" role="progressbar" aria-labelledby="semester-goal-text" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+        <p class="map-note" id="semester-goal-text"></p>
       </div>
       <span class="offer-filter-label" id="break-label">Break length</span>
       <div class="offer-choices" role="group" aria-labelledby="break-label">
@@ -6064,6 +6075,38 @@
     return months.length >= 2 ? months.reduce((best, month) => (month.minutes > best.minutes ? month : best)) : null;
   }
 
+  // Spots ordered by your study time there over the last 30 days, most first (ties keep their order).
+  function sortByMostStudied(spots, log, now) {
+    const since = now.getTime() - 30 * 86400000;
+    const minutes = {};
+    for (const entry of log) if (entry.endTime >= since && entry.endTime <= now.getTime()) minutes[entry.spotId] = (minutes[entry.spotId] ?? 0) + entry.minutes;
+    return [...spots].sort((a, b) => (minutes[b.id] ?? 0) - (minutes[a.id] ?? 0));
+  }
+  // Progress toward a semester goal in hours: { minutes, percent, perWeek }, where perWeek is the minutes a week
+  // still needed to reach it by the semester's end (0 once reached or after the end); null with no goal.
+  function semesterGoalProgress(log, now, goalHours) {
+    if (!goalHours) return null;
+    const minutes = semesterMinutes(log, now);
+    const left = goalHours * 60 - minutes;
+    const daysLeft = semesterDaysLeft(now);
+    const perWeek = left > 0 && daysLeft ? Math.ceil(left / Math.max(1, daysLeft / 7)) : 0;
+    return { minutes, percent: Math.min(100, Math.round((minutes * 100) / (goalHours * 60))), perWeek };
+  }
+  // Your typical study day: the median minutes over days you studied in the last 30, once there are 5 such days; else 0.
+  function typicalDayMinutes(log, now) {
+    const since = now.getTime() - 30 * 86400000;
+    const byDay = {};
+    for (const entry of log) {
+      if (entry.endTime < since || entry.endTime > now.getTime()) continue;
+      const key = dateKeyFor(new Date(entry.endTime));
+      byDay[key] = (byDay[key] ?? 0) + entry.minutes;
+    }
+    const days = Object.values(byDay).sort((a, b) => a - b);
+    if (days.length < 5) return 0;
+    const middle = Math.floor(days.length / 2);
+    return days.length % 2 ? days[middle] : Math.round((days[middle - 1] + days[middle]) / 2);
+  }
+
   // A spot's week from `start`: total open hours, the days it's closed, and how many days it stays open past midnight.
   // Days with unposted hours are left out of all three.
   function weekOpenSummary(spot, start) {
@@ -6223,7 +6266,7 @@
     return { start: new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, Number(key.slice(8))), minutes };
   }
   // A message about this semester's study, for sharing, or "" with none yet.
-  function semesterShareText(log, spots, now) {
+  function semesterShareText(log, spots, now, goalHours = 0) {
     const start = semesterStart(now).getTime();
     const entries = log.filter((entry) => entry.endTime >= start && entry.endTime <= now.getTime());
     if (!entries.length) return "";
@@ -6231,7 +6274,7 @@
     for (const entry of entries) bySpot[entry.spotId] = (bySpot[entry.spotId] ?? 0) + entry.minutes;
     const [topId] = Object.entries(bySpot).sort((a, b) => b[1] - a[1])[0];
     const days = semesterStudyDays(log, now);
-    return `This semester I've studied ${formatDuration(semesterMinutes(log, now))} over ${days} ${days === 1 ? "day" : "days"}, mostly at ${spots.find((spot) => spot.id === topId)?.name ?? "a study spot"}. Found my spots with Study Spot Finder.`;
+    return `This semester I've studied ${formatDuration(semesterMinutes(log, now))} over ${days} ${days === 1 ? "day" : "days"}, mostly at ${spots.find((spot) => spot.id === topId)?.name ?? "a study spot"}.${goalHours ? ` That's ${semesterGoalProgress(log, now, goalHours).percent}% of my ${goalHours} h goal.` : ""} Found my spots with Study Spot Finder.`;
   }
 
   // How many days of last week (Monday to Sunday) had their plan marked done.
@@ -6750,7 +6793,7 @@
   // "best" keeps best-first order; "near" sorts by distance once the location is known.
   // The sort order is remembered between visits (except Nearest first, which needs a fresh location). It's set here,
   // before the first draw, rather than through setSortMode, which redraws the page.
-  let sortMode = ["longest", "name", "rating"].includes(readSetting("sortMode", "best")) ? readSetting("sortMode", "best") : "best";
+  let sortMode = ["longest", "name", "rating", "studied"].includes(readSetting("sortMode", "best")) ? readSetting("sortMode", "best") : "best";
   for (const button of document.querySelectorAll("[data-sort]")) button.setAttribute("aria-pressed", String(button.dataset.sort === sortMode));
   // Closed spots sit folded under one row until someone opens it.
   let walkingPace = ["relaxed", "brisk"].includes(readSetting("walkPace", "usual")) ? readSetting("walkPace", "usual") : "usual";
@@ -6817,6 +6860,27 @@
     dailyBox.querySelector(".goal-bar span").style.width = `${dailyPercent}%`;
     dailyBox.classList.toggle("reached", dailyPercent >= 100);
     document.getElementById("daily-goal-text").textContent = dailyText;
+    // The semester goal, with the pace needed to reach it by the semester's end.
+    const semesterGoal = Number(readSetting("semesterGoal", "0")) || 0;
+    const semesterProgressNow = semesterGoalProgress(studyLog, now, semesterGoal);
+    const semesterBox = document.getElementById("semester-goal-progress");
+    semesterBox.hidden = !semesterProgressNow;
+    document.getElementById("semester-goal-clear").hidden = !semesterGoal;
+    if (semesterProgressNow) {
+      semesterBox.querySelector(".goal-bar").setAttribute("aria-valuenow", String(semesterProgressNow.percent));
+      semesterBox.querySelector(".goal-bar span").style.width = `${semesterProgressNow.percent}%`;
+      semesterBox.classList.toggle("reached", semesterProgressNow.percent >= 100);
+      document.getElementById("semester-goal-text").textContent = semesterProgressNow.percent >= 100
+        ? `Semester goal reached: ${formatDuration(semesterProgressNow.minutes)} of ${semesterGoal} h.`
+        : `${formatDuration(semesterProgressNow.minutes)} of ${semesterGoal} h this semester (${semesterProgressNow.percent}%).${semesterProgressNow.perWeek ? ` About ${formatDuration(Math.ceil(semesterProgressNow.perWeek / 15) * 15)} a week reaches it by the end of the semester.` : ""}`;
+    }
+    // Your usual study day lately, with a one-tap way to make it the daily goal.
+    const typical = typicalDayMinutes(studyLog, now);
+    const typicalRounded = Math.max(30, Math.round(typical / 30) * 30);
+    const typicalLine = document.getElementById("typical-day");
+    typicalLine.hidden = !typical;
+    typicalLine.innerHTML = typical ? `Your usual study day lately: about ${formatDuration(typical)}. Today so far: ${formatDuration(minutesToday(studyLog, now))}.${dailyGoalMinutes !== typicalRounded && typicalRounded <= 720
+      ? ` <button class="link-button" data-typical-goal="${typicalRounded}">Make ${formatDuration(typicalRounded)} my daily goal</button>` : ""}` : "";
     const best = bestStudyDay(studyLog);
     const month = monthMinutes(studyLog, now);
     const records = document.getElementById("study-records");
@@ -7920,6 +7984,32 @@
     showToast(`Daily goal set to ${formatDuration(minutes)}.`);
   };
   document.getElementById("custom-daily-save").addEventListener("click", saveDailyGoal);
+  document.getElementById("typical-day").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-typical-goal]");
+    if (!button) return;
+    dailyGoalMinutes = Number(button.dataset.typicalGoal);
+    writeSetting("dailyGoal", String(dailyGoalMinutes));
+    renderStudyTime();
+    showToast(`Daily goal set to ${formatDuration(dailyGoalMinutes)}, your usual day.`);
+  });
+  const saveSemesterGoal = () => {
+    const hours = Number(document.getElementById("semester-goal-hours").value);
+    const valid = Number.isInteger(hours) && hours >= 10 && hours <= 500;
+    document.getElementById("semester-goal-error").hidden = valid;
+    if (!valid) return;
+    writeSetting("semesterGoal", String(hours));
+    renderStudyTime();
+    showToast(`Semester goal set to ${hours} h.`);
+  };
+  document.getElementById("semester-goal-hours").value = readSetting("semesterGoal", "") || "";
+  document.getElementById("semester-goal-save").addEventListener("click", saveSemesterGoal);
+  document.getElementById("semester-goal-hours").addEventListener("keydown", (event) => { if (event.key === "Enter") saveSemesterGoal(); });
+  document.getElementById("semester-goal-clear").addEventListener("click", () => {
+    writeSetting("semesterGoal", "");
+    document.getElementById("semester-goal-hours").value = "";
+    renderStudyTime();
+    showToast("Semester goal cleared.");
+  });
   document.getElementById("custom-daily-hours").addEventListener("keydown", (event) => { if (event.key === "Enter") saveDailyGoal(); });
   if (readSetting("motion", "") === "reduce") document.documentElement.dataset.motion = "reduce";
   document.getElementById("less-motion").checked = document.documentElement.dataset.motion === "reduce";
@@ -8044,7 +8134,7 @@
   // takes effect, and the old values wait in this tab's session storage so Undo still works after the reload.
   const settingKeys = ["theme", "textSize", "compactList", "contrast", "clock", "units", "weather", "keepAwake", "autoNext", "cardFood", "motion", "examNote",
     "alwaysClosed", "walkPace", "pauseOnLeave", "timerChime", "breakPref", "foodPrefs", "sortMode", "mapsApp", "soundChoice", "soundVolume", "soundWithTimer",
-    "studyReminder", "studyReminderWeekdays", "dailyGoal", "studyGoal", "foodFrom", "soundStop"];
+    "studyReminder", "studyReminderWeekdays", "dailyGoal", "studyGoal", "foodFrom", "soundStop", "semesterGoal"];
   document.getElementById("reset-settings").addEventListener("click", () => {
     const saved = Object.fromEntries(settingKeys.map((key) => [key, readSetting(key, null)]).filter(([, value]) => value !== null));
     try {
@@ -8541,6 +8631,7 @@
       if (sortMode === "near" && lastKnownLocation) return sortByDistance(spots, lastKnownLocation);
       if (sortMode === "name") return sortByName(spots);
       if (sortMode === "rating") return sortByRating(spots, spotRatings);
+      if (sortMode === "studied") return sortByMostStudied(spots, studyLog, new Date());
       return sortMode === "longest" ? sortByOpenLongest(spots, now) : spots;
     };
     const favoriteSpots = byDistance(shown.favoriteSpots);
@@ -8627,6 +8718,7 @@
             ${!viewTime && level !== "unknown" && busynessTrend(reportHistory, spot.id, Date.now()) ? `<span class="trend ${busynessTrend(reportHistory, spot.id, Date.now())}">${busynessTrend(reportHistory, spot.id, Date.now()) === "busier" ? "↑ Getting busier" : "↓ Emptying out"}</span>` : ""}
             ${usualLine(spot, now, level)}
             ${tagsLine(spot, now)}
+            ${spotMinutesThisWeek(spot.id, studyLog, new Date()) ? `<span class="studied-badge">You: ${formatDuration(spotMinutesThisWeek(spot.id, studyLog, new Date()))} here this week</span>` : ""}
             ${noteSnippet(spotNotes[spot.id]) ? `<span class="card-note"><span class="visually-hidden">Your note: </span>${highlightMatch(noteSnippet(spotNotes[spot.id]), searchText)}</span>` : ""}
             ${hasSpecialHours(spot, now) ? `<span class="special-tag">${specialHoursText(spot, now)}</span>` : tomorrowHoursText(spot, now) ? `<span class="special-tag tomorrow-tag">${tomorrowHoursText(spot, now)}</span>` : ""}
             ${hiddenSpotIds.includes(spot.id) ? `<span class="special-tag hidden-tag">Hidden</span>` : ""}
@@ -9488,7 +9580,7 @@
   });
 
   // What's new shows once for people who have used the app before (they've seen How it works), until they dismiss it.
-  const WHATS_NEW_VERSION = "2026-12-01b";
+  const WHATS_NEW_VERSION = "2026-12-02";
   try {
     document.getElementById("whats-new").hidden = !(localStorage.getItem("seenTips") === "yes" && localStorage.getItem("seenWhatsNew") !== WHATS_NEW_VERSION);
   } catch { /* storage unavailable: skip it */ }
@@ -10644,7 +10736,7 @@
       render();
     });
   });
-  document.getElementById("share-semester").addEventListener("click", () => shareText(semesterShareText(studyLog, allSpots, new Date())));
+  document.getElementById("share-semester").addEventListener("click", () => shareText(semesterShareText(studyLog, allSpots, new Date(), Number(readSetting("semesterGoal", "0")) || 0)));
   document.getElementById("study-recent-plans").addEventListener("click", (event) => {
     if (event.target.closest("[data-plans-all]")) {
       const box = document.getElementById("study-recent-plans");
@@ -11240,7 +11332,7 @@
 
   // Reset everything this browser has saved, with a chance to undo.
   document.getElementById("reset-data").addEventListener("click", () => {
-    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "cardFood", "lastBackupNudge", "foodFrom", "motion", "examNote", "lastMonthRecap", "ratings", "foodRatings", "alwaysClosed", "walkPace", "nudgeDismissed", "noteTimes", "pauseOnLeave", "timerChime", "recentSpots", "foodPrefs", "sortMode", "breakPref", "studyReminder", "studyReminderDay", "studyReminderWeekdays", "recentFood", "soundStop", "todayPlan", "plansDone", "planLog", "nextPlan", "planNudgeDay", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
+    const keys = ["busynessReports", "lastFloors", "hiddenFood", "exams", "lastSpot", "recentSchools", "recentSearches", "foodNotes", "favoriteSpots", "reportHistory", "spotNotes", "campus", "theme", "textSize", "compactList", "contrast", "usualMinutes", "weather", "clock", "units", "keepAwake", "autoNext", "dailyGoal", "cardFood", "lastBackupNudge", "foodFrom", "motion", "examNote", "lastMonthRecap", "ratings", "foodRatings", "alwaysClosed", "walkPace", "nudgeDismissed", "noteTimes", "pauseOnLeave", "timerChime", "recentSpots", "foodPrefs", "sortMode", "breakPref", "studyReminder", "studyReminderDay", "studyReminderWeekdays", "recentFood", "soundStop", "todayPlan", "plansDone", "planLog", "nextPlan", "planNudgeDay", "semesterGoal", "lastRecapDay", "lastWeekRecap", "lastBackup", "studySession", "openOnly",
       "hiddenSpots", "foodFavorites", "studyLog", "dismissedHoursNotice", "mapsApp", "studyGoal", "sessionAlerts", "seenTips", "openReminders", "soundChoice", "soundVolume", "soundWithTimer"];
     let saved = {};
     try { saved = Object.fromEntries(keys.map((key) => [key, localStorage.getItem(key)])); keys.forEach((key) => localStorage.removeItem(key)); } catch { /* nothing saved */ }
