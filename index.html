@@ -664,11 +664,11 @@
   <section class="tips whats-new" id="whats-new" aria-labelledby="whats-new-heading" hidden>
     <h2 id="whats-new-heading">What's new</h2>
     <ul>
+      <li>Study time shows when you last studied after a week off, your best streak, last month by this day, the spots you've used this semester, and your average study day.</li>
+      <li>Press v to see what's open at another time, or i to measure distances from a spot.</li>
       <li>Late at night: the first study spot, meal, and coffee to open in the morning, and when closed food opens.</li>
       <li>A semester goal in Study time, with the weekly pace to reach it, and your usual study day as a one-tap daily goal.</li>
-      <li>Sort spots by Most studied, and cards show your time at each spot this week.</li>
       <li>Each spot shows its open hours this week, late nights, when it opens next, the walk from your last spot, and your habits there.</li>
-      <li>Today's plan: write one line (press y), plan tomorrow from 6pm, build a streak, and see this week's plans as dots in Study time.</li>
     </ul>
     <button class="pick-spot" id="whats-new-done">Got it</button>
   </section>
@@ -6117,6 +6117,44 @@
     const weekdays = log.filter((entry) => { const day = new Date(entry.endTime).getDay(); return day >= 1 && day <= 5; }).reduce((sum, entry) => sum + entry.minutes, 0);
     return Math.round((weekdays * 100) / total);
   }
+  // With nothing in the last 7 days, when and where your last session was: "Your last session was 12 days ago, at Grainger.", or "".
+  function lastStudyText(log, spots, now) {
+    const past = log.filter((entry) => entry.endTime <= now.getTime());
+    if (!past.length) return "";
+    const last = past.reduce((latest, entry) => (entry.endTime > latest.endTime ? entry : latest));
+    const ended = new Date(last.endTime);
+    const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(ended.getFullYear(), ended.getMonth(), ended.getDate())) / 86400000);
+    if (days < 7) return "";
+    const spot = spots.find((candidate) => candidate.id === last.spotId);
+    return `Your last session was ${days} days ago${spot ? `, at ${spot.name}` : ""}.`;
+  }
+  // How many different spots you've studied at since the semester started.
+  function semesterSpotCount(log, now) {
+    const start = semesterStart(now).getTime();
+    return new Set(log.filter((entry) => entry.endTime >= start && entry.endTime <= now.getTime()).map((entry) => entry.spotId)).size;
+  }
+  // Minutes studied last month up to the same day of the month (the whole month if it was shorter).
+  function lastMonthByNow(log, now) {
+    const start = new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime();
+    const monthLength = new Date(now.getFullYear(), now.getMonth(), 0).getDate();
+    const end = new Date(now.getFullYear(), now.getMonth() - 1, Math.min(now.getDate(), monthLength) + 1).getTime();
+    return log.filter((entry) => entry.endTime >= start && entry.endTime < end).reduce((total, entry) => total + entry.minutes, 0);
+  }
+  // Days since Monday with any study.
+  function studyDaysThisWeek(log, now) {
+    const weekStart = startOfWeek(now).getTime();
+    return new Set(log.filter((entry) => entry.endTime >= weekStart && entry.endTime <= now.getTime()).map((entry) => dateKeyFor(new Date(entry.endTime)))).size;
+  }
+  // How many plans were marked done this calendar month.
+  function plansDoneThisMonth(dates, now) {
+    const prefix = dateKeyFor(now).slice(0, 7);
+    return new Set(dates.filter((date) => date.startsWith(prefix))).size;
+  }
+  // Average minutes on the days you studied this semester, once there are 3 such days; else 0.
+  function averageStudyDayMinutes(log, now) {
+    const days = semesterStudyDays(log, now);
+    return days >= 3 ? Math.round(semesterMinutes(log, now) / days) : 0;
+  }
 
   // Spots ordered by your study time there over the last 30 days, most first (ties keep their order).
   function sortByMostStudied(spots, log, now) {
@@ -6887,7 +6925,11 @@
   function renderStudyTime() {
     const now = new Date();
     const streak = studyStreak(studyLog, now);
-    document.getElementById("study-summary").textContent = `${studySummary(studyLog, allSpots, now)}${streak >= 2 ? ` ${streak}-day streak, keep it going!` : ""}`;
+    const bestStreak = longestStreak(studyLog);
+    const lastStudy = lastStudyText(studyLog, allSpots, now);
+    // After a week off, when you last studied goes before the "Start one" suggestion.
+    const summary = studySummary(studyLog, allSpots, now);
+    document.getElementById("study-summary").textContent = `${lastStudy ? summary.replace(" Start one", ` ${lastStudy} Start one`) : summary}${streak >= 2 ? ` ${streak}-day streak${bestStreak > streak ? ` (your best is ${bestStreak})` : ""}, keep it going!` : ""}`;
     for (const button of document.querySelectorAll("[data-goal]")) button.setAttribute("aria-pressed", String(Number(button.dataset.goal) === studyGoalHours));
     const customGoal = studyGoalHours && ![5, 10, 15, 20].includes(studyGoalHours);
     document.getElementById("goal-custom").setAttribute("aria-pressed", String(customGoal));
@@ -6931,7 +6973,8 @@
     const month = monthMinutes(studyLog, now);
     const records = document.getElementById("study-records");
     records.hidden = !best;
-    records.textContent = best ? `${month ? `This month: ${formatDuration(month)}. ` : ""}Your best day: ${dayNames[best.date.getDay()]}, ${monthNames[best.date.getMonth()]} ${best.date.getDate()} (${formatDuration(best.minutes)}). Average session: ${formatDuration(averageSessionMinutes(studyLog))}, longest ${formatDuration(longestSession(studyLog))}.${longestStreak(studyLog) >= 2 ? ` Longest streak: ${longestStreak(studyLog)} days.` : ""}${(() => {
+    const lastMonthSoFar = lastMonthByNow(studyLog, now);
+    records.textContent = best ? `${month ? `This month: ${formatDuration(month)}${lastMonthSoFar ? ` (${monthNames[(now.getMonth() + 11) % 12]} by this day: ${formatDuration(lastMonthSoFar)})` : ""}. ` : ""}Your best day: ${dayNames[best.date.getDay()]}, ${monthNames[best.date.getMonth()]} ${best.date.getDate()} (${formatDuration(best.minutes)}). Average session: ${formatDuration(averageSessionMinutes(studyLog))}, longest ${formatDuration(longestSession(studyLog))}.${longestStreak(studyLog) >= 2 ? ` Longest streak: ${longestStreak(studyLog)} days.` : ""}${(() => {
       const longest = longestAverageSpot(studyLog, allSpots);
       const since = trackingSince(studyLog);
       return `${longest ? ` Your longest sessions are at ${longest.spot.name} (about ${formatDuration(longest.average)}).` : ""}${since ? ` Tracking since ${monthNames[since.getMonth()]} ${since.getDate()}.` : ""}`;
@@ -6952,7 +6995,7 @@
     const startDay = semesterStart(now);
     const studyDays = semesterStudyDays(studyLog, now);
     document.getElementById("study-totals").hidden = allTotal === 0;
-    const semesterPart = `This semester (since ${monthNames[startDay.getMonth()]} ${startDay.getDate()}): ${semesterTotal ? `${formatDuration(semesterTotal)} over ${studyDays} ${studyDays === 1 ? "day" : "days"} (${semesterSessions(studyLog, now)} ${semesterSessions(studyLog, now) === 1 ? "session" : "sessions"})` : "none yet"}`;
+    const semesterPart = `This semester (since ${monthNames[startDay.getMonth()]} ${startDay.getDate()}): ${semesterTotal ? `${formatDuration(semesterTotal)} over ${studyDays} ${studyDays === 1 ? "day" : "days"} (${semesterSessions(studyLog, now)} ${semesterSessions(studyLog, now) === 1 ? "session" : "sessions"}${semesterSpotCount(studyLog, now) >= 2 ? ` at ${semesterSpotCount(studyLog, now)} spots` : ""})${averageStudyDayMinutes(studyLog, now) ? `, about ${formatDuration(averageStudyDayMinutes(studyLog, now))} on days you study` : ""}` : "none yet"}`;
     // Plans marked done lately, once there's been at least one.
     const plansDone = readPlansDone();
     document.getElementById("study-plans").hidden = plansDone.length === 0;
@@ -6962,7 +7005,7 @@
     const stateWords = { done: "plan done", open: "plan not marked done", none: "no plan", future: "still to come" };
     document.getElementById("study-plans").innerHTML = plansDone.length ? `<span class="plan-dots" role="list" aria-label="This week's plans">${weekPlanDots(planLogNow, now)
       .map(({ label, state }) => `<span class="plan-dot ${state}" role="listitem" aria-label="${label}: ${stateWords[state]}">${label[0]}</span>`).join("")}</span>
-      Plans done on ${plansDoneRecently(plansDone, now)} of the last 7 days${longestPlanStreak(plansDone) >= 2 ? ` · best run ${longestPlanStreak(plansDone)} days` : ""}${rate.total >= 3 ? ` · ${rate.percent}% of ${rate.total} plans finished` : ""}.` : "";
+      Plans done on ${plansDoneRecently(plansDone, now)} of the last 7 days${longestPlanStreak(plansDone) >= 2 ? ` · best run ${longestPlanStreak(plansDone)} days` : ""}${rate.total >= 3 ? ` · ${rate.percent}% of ${rate.total} plans finished` : ""}${plansDoneThisMonth(plansDone, now) ? ` · ${plansDoneThisMonth(plansDone, now)} done in ${monthNames[now.getMonth()]}` : ""}.` : "";
     // The last few plans before today; tapping one makes it today's plan again.
     const recentBox = document.getElementById("study-recent-plans");
     const allPastPlans = recentPlans(readPlanLog(), now, Infinity);
@@ -7015,7 +7058,7 @@
       `<li><button class="study-day" data-days-ago="${6 - index + chartWeeksBack * 7}"><span class="study-bar-value" aria-hidden="true">${minutes ? shortDuration(minutes) : ""}</span>
         <span class="study-bar${dailyGoalMinutes && minutes >= dailyGoalMinutes ? " goal-met" : ""}" style="height:${Math.max(minutes ? 6 : 2, Math.round(minutes / most * 64))}px"></span>
         <span class="study-bar-label">${label}</span><span class="visually-hidden">: ${minutes ? formatDuration(minutes) : "none"}</span></button></li>`).join("")}</ul>
-      <p class="map-note">${chartWeeksBack ? `The week before: ${formatDuration(days.reduce((total, { minutes }) => total + minutes, 0))} over these 7 days. Tap a day for details.` : `Since Monday: ${formatDuration(weekSoFarMinutes(studyLog, now))}${now.getDay() !== 1 && dailyAverageThisWeek(studyLog, now) ? `, about ${formatDuration(dailyAverageThisWeek(studyLog, now))} a day` : ""}. Tap a day for details.`}${dailyGoalMinutes ? " Green bars met your daily goal." : ""}</p>`;
+      <p class="map-note">${chartWeeksBack ? `The week before: ${formatDuration(days.reduce((total, { minutes }) => total + minutes, 0))} over these 7 days. Tap a day for details.` : `Since Monday: ${formatDuration(weekSoFarMinutes(studyLog, now))}${studyDaysThisWeek(studyLog, now) ? ` on ${studyDaysThisWeek(studyLog, now)} ${studyDaysThisWeek(studyLog, now) === 1 ? "day" : "days"}` : ""}${now.getDay() !== 1 && dailyAverageThisWeek(studyLog, now) ? `, about ${formatDuration(dailyAverageThisWeek(studyLog, now))} a day` : ""}. Tap a day for details.`}${dailyGoalMinutes ? " Green bars met your daily goal." : ""}</p>`;
     const calendar = studyCalendar(studyLog, now);
     const plansDoneSet = new Set(readPlansDone());
     const calendarBox = document.getElementById("study-calendar");
@@ -7037,7 +7080,7 @@
     moreButton.setAttribute("aria-expanded", String(showAllSessions));
     document.getElementById("clear-study").hidden = studyLog.length === 0;
     // Grouped under Today, Yesterday, or a date, so each row only needs the time.
-    sessionList.innerHTML = sessionsByDay(sessions, now).map(({ label, sessions: daySessions }) => `<li class="session-day">${label} · ${formatDuration(minutesToday(studyLog, new Date(daySessions[0].endTime)))}${label === "Today" && dailyGoalMinutes ? ` of ${formatDuration(dailyGoalMinutes)}` : ""}</li>${daySessions.map(({ spotName, minutes, endTime, task }) => {
+    sessionList.innerHTML = sessionsByDay(sessions, now).map(({ label, sessions: daySessions }) => `<li class="session-day">${label} · ${formatDuration(minutesToday(studyLog, new Date(daySessions[0].endTime)))}${label === "Today" && dailyGoalMinutes ? ` of ${formatDuration(dailyGoalMinutes)}` : ""}${sessionsToday(studyLog, new Date(daySessions[0].endTime)) >= 2 ? ` · ${sessionsToday(studyLog, new Date(daySessions[0].endTime))} sessions` : ""}</li>${daySessions.map(({ spotName, minutes, endTime, task }) => {
       const ended = new Date(endTime);
       const spotId = studyLog.find((entry) => entry.endTime === endTime)?.spotId;
       const sessionNote = studyLog.find((entry) => entry.endTime === endTime)?.note;
@@ -9652,7 +9695,7 @@
   });
 
   // What's new shows once for people who have used the app before (they've seen How it works), until they dismiss it.
-  const WHATS_NEW_VERSION = "2026-12-02b";
+  const WHATS_NEW_VERSION = "2026-12-02c";
   try {
     document.getElementById("whats-new").hidden = !(localStorage.getItem("seenTips") === "yes" && localStorage.getItem("seenWhatsNew") !== WHATS_NEW_VERSION);
   } catch { /* storage unavailable: skip it */ }
@@ -11478,8 +11521,8 @@
   // Grouped so the list is easy to scan as it grows.
   const shortcutGroups = [
     ["Find a spot", [["/", "Search spots"], ["Enter", "In the search box, open the top spot"], ["Esc", "Clear the search, then leave the box or close an open spot"],
-      ["1–4", "All, then each kind of place"], ["↑ ↓", "Move between spots (once one is selected)"], ["c", "Show or hide closed spots"], ["p", "Pick a spot for me"]]],
-    ["Panels", [["m", "Open or close the map"], ["f", "Open or close Food"], ["w", "This week's hours for every spot"], ["x", "Close Map, Food, Filters, and Sounds"],
+      ["1–4", "All, then each kind of place"], ["↑ ↓", "Move between spots (once one is selected)"], ["c", "Show or hide closed spots"], ["p", "Pick a spot for me"], ["v", "Show what's open at another time"]]],
+    ["Panels", [["m", "Open or close the map"], ["f", "Open or close Food"], ["w", "This week's hours for every spot"], ["i", "Distances from a spot (\"Or I'm at\" in the map)"], ["x", "Close Map, Food, Filters, and Sounds"],
       ["s", "Open Settings"], ["g", "Back to the top"], ["d", "Switch the theme (device, light, dark)"]]],
     ["The open spot", [["t", "Start a 25-minute timer there"], ["r", "Rate it"], ["n", "Write a note on it"], ["o", "Open its official hours page"]]],
     ["Undo", [["z", "Undo or act on the latest message's button"]]],
@@ -11538,6 +11581,18 @@
     }
     const actions = { "?": showShortcuts, f: () => document.getElementById("food-toggle").click(),
       m: () => document.getElementById("map-toggle").click(), w: showWeekHours,
+      v: () => {
+        if (document.getElementById("filters-panel").hidden) document.getElementById("filters-toggle").click();
+        const input = document.getElementById("view-time");
+        input.scrollIntoView({ block: "center" });
+        input.focus();
+      },
+      i: () => {
+        if (document.getElementById("map-panel").hidden) document.getElementById("map-toggle").click();
+        const select = document.getElementById("im-at");
+        select.scrollIntoView({ block: "center" });
+        select.focus();
+      },
       p: () => document.querySelector('#today-notes [data-action="pick-spot"]')?.click(),
       a: () => {
         const latest = recentSessions(studyLog, allSpots, 1)[0];
