@@ -664,11 +664,11 @@
   <section class="tips whats-new" id="whats-new" aria-labelledby="whats-new-heading" hidden>
     <h2 id="whats-new-heading">What's new</h2>
     <ul>
+      <li>Late at night: the first study spot, meal, and coffee to open in the morning, and when closed food opens.</li>
       <li>A semester goal in Study time, with the weekly pace to reach it, and your usual study day as a one-tap daily goal.</li>
       <li>Sort spots by Most studied, and cards show your time at each spot this week.</li>
       <li>Each spot shows its open hours this week, late nights, when it opens next, the walk from your last spot, and your habits there.</li>
       <li>Today's plan: write one line (press y), plan tomorrow from 6pm, build a streak, and see this week's plans as dots in Study time.</li>
-      <li>Exams: topic checklists, an Exam week heads-up, and "Make it today's plan".</li>
     </ul>
     <button class="pick-spot" id="whats-new-done">Got it</button>
   </section>
@@ -799,6 +799,7 @@
     <div class="recent-schools recent-food" id="recent-food" role="group" aria-label="Food places you opened lately" hidden></div>
     <input type="search" id="food-search" class="food-search" placeholder="Search food: pizza, coffee" aria-label="Search food">
     <p class="food-latest" id="food-latest" hidden></p>
+    <p class="food-latest" id="food-tomorrow" hidden></p>
     <p class="food-latest food-soon" id="food-soon" hidden></p>
     <p class="food-latest food-closing" id="food-closing" hidden></p>
     <p class="food-latest food-top" id="food-top" hidden></p>
@@ -1035,7 +1036,7 @@
       <ul class="recent-sessions" id="hidden-list"></ul>
     </div>
     <div class="setting" id="settings-exams">
-      <span class="offer-filter-label">My exams</span>
+      <span class="offer-filter-label" id="my-exams-label">My exams</span>
       <p class="map-note">Add an exam to count down to it at the top of the page. The time is optional; with one, exam day counts down in hours. Saved only on this device.</p>
       <div class="exam-form">
         <input type="text" id="exam-name" maxlength="40" placeholder="Like: CS 124 final" aria-label="Exam name">
@@ -6075,6 +6076,48 @@
     return months.length >= 2 ? months.reduce((best, month) => (month.minutes > best.minutes ? month : best)) : null;
   }
 
+  // The first food place to open on a day's morning (4am on; places still open from the night before don't count),
+  // optionally only one kind, as { place, minute }, or null.
+  function earliestFoodOn(places, date, type = "") {
+    let best = null;
+    for (const place of places) {
+      if (type && foodType(place) !== type) continue;
+      const first = foodHoursOn(place, date).find(([open]) => open >= 240);
+      if (first && (!best || first[0] < best.minute)) best = { place, minute: first[0] };
+    }
+    return best;
+  }
+  // The first study spot to open on a day's morning (4am on), as { spot, minute }, or null.
+  // Spots open from midnight (24 hours) don't count; a caller can check for those separately.
+  function earliestSpotOn(spots, date) {
+    let best = null;
+    for (const spot of spots) {
+      const hours = hoursOn(spot, date);
+      if (!Array.isArray(hours) || hours[0] < 240) continue;
+      if (!best || hours[0] < best.minute) best = { spot, minute: hours[0] };
+    }
+    return best;
+  }
+  // For a closed food place opening within a day but more than two hours away: "Opens in 9 h.", else "".
+  function foodOpensInText(place, now) {
+    const minutes = now.getHours() * 60 + now.getMinutes();
+    for (let daysAhead = 0; daysAhead <= 1; daysAhead++) {
+      const period = foodHoursOn(place, daysLater(now, daysAhead)).find(([open]) => daysAhead > 0 || open > minutes);
+      if (!period) continue;
+      const wait = daysAhead * 1440 + period[0] - minutes;
+      return wait > 120 && wait < 1440 ? `Opens in ${formatDuration(wait)}.` : "";
+    }
+    return "";
+  }
+  // The share of study time on weekdays, as a whole percent, once there are 5 sessions; else null.
+  function weekdayShare(log) {
+    if (log.length < 5) return null;
+    const total = log.reduce((sum, entry) => sum + entry.minutes, 0);
+    if (!total) return null;
+    const weekdays = log.filter((entry) => { const day = new Date(entry.endTime).getDay(); return day >= 1 && day <= 5; }).reduce((sum, entry) => sum + entry.minutes, 0);
+    return Math.round((weekdays * 100) / total);
+  }
+
   // Spots ordered by your study time there over the last 30 days, most first (ties keep their order).
   function sortByMostStudied(spots, log, now) {
     const since = now.getTime() - 30 * 86400000;
@@ -6140,10 +6183,11 @@
     return log.filter((entry) => entry.spotId === spotId).reduce((longest, entry) => Math.max(longest, entry.minutes), 0);
   }
   // The weekday your "empty" reports for a spot fall on most (at least 2 of them that day), or "".
-  function emptiestDay(history, spotId) {
+  // With level "packed", the day it's packed most.
+  function emptiestDay(history, spotId, level = "empty") {
     const counts = {};
     for (const report of history) {
-      if (report.spotId !== spotId || report.level !== "empty") continue;
+      if (report.spotId !== spotId || report.level !== level) continue;
       const day = new Date(report.time).getDay();
       counts[day] = (counts[day] ?? 0) + 1;
     }
@@ -6439,6 +6483,8 @@
       ...(now.getHours() < 20 ? [{ label: `Tonight ${formatTime(21 * 60)}`, time: at(0, 21) }] : []),
       { label: `Tomorrow ${formatTime(10 * 60)}`, time: at(1, 10) },
       { label: `Tomorrow ${formatTime(19 * 60)}`, time: at(1, 19) },
+      // Monday to Thursday, a weekend afternoon too, for planning ahead.
+      ...(now.getDay() >= 1 && now.getDay() <= 4 ? [{ label: `Sat ${formatTime(14 * 60)}`, time: at(6 - now.getDay(), 14) }] : []),
     ];
   }
 
@@ -6937,6 +6983,7 @@
       `${semesterPart}${weekly ? `, about ${formatDuration(weekly)} a week${weekVersusAverage(studyLog, now) ? ` (this week is ${weekVersusAverage(studyLog, now) === "above" ? "ahead of" : "behind"} that so far)` : ""}` : ""}`,
       allTotal === semesterTotal ? "" : `All time: ${formatDuration(allTotal)}`,
       topMonth ? `Best month: ${topMonth.label} (${formatDuration(topMonth.minutes)})` : "",
+      weekdayShare(studyLog) !== null ? `Weekdays ${weekdayShare(studyLog)}%, weekends ${100 - weekdayShare(studyLog)}%` : "",
       topWeek ? `Best week: ${monthNames[topWeek.start.getMonth()]} ${topWeek.start.getDate()} (${formatDuration(topWeek.minutes)})` : "",
       daysLeft !== null && daysLeft <= 60 ? `${daysLeft === 0 ? "Last day of the semester" : `${daysLeft} ${daysLeft === 1 ? "day" : "days"} left in the semester`} (${semesterProgress(now)}% through)` : "",
     ].filter(Boolean).join(" · ");
@@ -7125,6 +7172,13 @@
       const hour = new Date().getHours();
       setTimeout(() => showToast(`${hour >= 5 && hour < 12 ? "Good morning! " : ""}Today's plan, written yesterday: ${arrived}.`), 1500);
     }
+    // From 11pm to 4am, the first spot to open in the morning (skipped when one is open all night).
+    const clock = campusNow();
+    const morningDay = clock.getHours() >= 23 ? daysLater(clock, 1) : clock.getHours() < 4 ? clock : null;
+    const morningFirst = morningDay ? earliestSpotOn(withoutHidden(currentSpots(), hiddenSpotIds), morningDay) : null;
+    // Skipped when a spot is open all night anyway.
+    const openAllNight = morningDay ? withoutHidden(currentSpots(), hiddenSpotIds).some((spot) => Array.isArray(hoursOn(spot, morningDay)) && hoursOn(spot, morningDay)[0] === 0) : false;
+    const firstMorning = morningFirst && !openAllNight ? morningFirst : null;
     const savedPlan = readSavedPlan();
     const plan = planForToday(savedPlan, new Date());
     const planDone = Boolean(plan && savedPlan.done);
@@ -7156,10 +7210,11 @@
       : `<button class="link-button" data-action="edit-plan">+ Write today's plan</button>${suggestion ? ` or <button class="link-button" data-action="use-suggestion" data-plan="${escapeHtml(suggestion)}">${escapeHtml(suggestion)}</button>` : ""}${often.length ? ` · Often: ${often.map((text) => `<button class="link-button" data-action="use-suggestion" data-plan="${escapeHtml(text)}">${escapeHtml(text)}</button>`).join(", ")}` : ""}${tomorrowLink}`}</p>` : "";
     panel.innerHTML = `${notice}${firstLine}${nudgeLine}${summaryLine}${planLine}<div class="today-row">
         ${latest ? `<span class="latest-line">Open latest tonight: <strong>${escapeHtml(latest.spot.name)}</strong> · ${latest.text.toLowerCase()}</span>` : ""}
+        ${firstMorning ? `<span class="latest-line">First open in the morning: <strong>${escapeHtml(firstMorning.spot.name)}</strong> at ${formatTime(firstMorning.minute)}</span>` : ""}
         <span class="today-actions">
           <button class="pick-spot" data-action="pick-spot">Pick a spot for me</button>
           ${favoriteIds.some((id) => currentSpots().some((spot) => spot.id === id)) ? `<button class="pick-spot" data-action="pick-favorite">From my favorites</button>` : ""}
-          ${studyLog.length && spotsNeverStudied(currentSpots(), studyLog).length ? `<button class="pick-spot" data-action="pick-new">Somewhere new</button>` : ""}
+          ${studyLog.length && spotsNeverStudied(currentSpots(), studyLog).length ? `<button class="pick-spot" data-action="pick-new">Somewhere new (${spotsNeverStudied(currentSpots(), studyLog).length} not tried)</button>` : ""}
           <button class="pick-spot" data-action="share-status">Share what's open</button>
         </span>
       </div>`;
@@ -7323,7 +7378,11 @@
       const undoButton = document.createElement("button");
       undoButton.className = "toast-undo";
       undoButton.textContent = actionLabel;
-      undoButton.addEventListener("click", onUndo);
+      // After the action, the message closes, unless the action put up a message of its own.
+      undoButton.addEventListener("click", () => {
+        onUndo();
+        if (undoButton.isConnected) toast.classList.remove("show");
+      });
       toast.appendChild(undoButton);
     }
     const close = document.createElement("button");
@@ -7453,8 +7512,9 @@
     const usualHour = usualHourAt(studyLog, spot.id);
     const longestHere = longestSessionAt(studyLog, spot.id);
     const emptyDay = emptiestDay(reportHistory, spot.id);
+    const packedDay = emptiestDay(reportHistory, spot.id, "packed");
     const habits = [usualHour !== null ? `You usually start around ${formatTime(usualHour * 60)}` : "", longestHere >= 30 ? `longest session ${formatDuration(longestHere)}` : "",
-      emptyDay ? `your reports say it's emptiest on ${emptyDay}` : ""].filter(Boolean);
+      emptyDay ? `your reports say it's emptiest on ${emptyDay}` : "", packedDay && packedDay !== emptyDay ? `packed most on ${packedDay}` : ""].filter(Boolean);
     const habitsLine = habits.length ? `<p class="spot-stats spot-habits">${habits.join(" · ").replace(/^./, (letter) => letter.toUpperCase())}.</p>` : "";
     // The walk from the last spot you studied at, when it's another spot nearby.
     const fromSpot = lastSpot && lastSpot.spotId !== spot.id ? allSpots.find((item) => item.id === lastSpot.spotId && (item.campus ?? "uiuc") === (spot.campus ?? "uiuc")) : null;
@@ -7810,6 +7870,9 @@
   }
 
   function renderExams() {
+    // How many exams are left before the semester ends.
+    const left = exams.filter((exam) => exam.date >= dateKeyFor(new Date()) && exam.date <= dateKeyFor(semesterEnd(new Date()))).length;
+    document.getElementById("my-exams-label").textContent = left ? `My exams (${left} left this semester)` : "My exams";
     // The Settings heading says how many exams are in the next 7 days, so they're noticed without opening it.
     const examsSoon = exams.filter((exam) => exam.date >= dateKeyFor(new Date()) && exam.date <= dateKeyFor(daysLater(new Date(), 7))).length;
     document.getElementById("settings-soon").hidden = examsSoon === 0;
@@ -9253,6 +9316,15 @@
     closingLine.hidden = closing.length === 0;
     closingLine.textContent = closing.length ? `Closing within the hour: ${closing.slice(0, 3).map(({ place, minutes }) => `${place.name} (in ${minutes} min)`).join(", ")}${closing.length > 3 ? `, and ${closing.length - 3} more` : ""}.` : "";
     const campusPlaces = foodOnCampus(foodPlaces, selectedCampus).filter((place) => !hiddenFoodKeys.includes(foodKeyFor(place)));
+    // From 8pm (and until 4am), the first meal and coffee of the morning.
+    const morning = now.getHours() >= 20 ? daysLater(now, 1) : now.getHours() < 4 ? now : null;
+    const firstMeal = morning ? earliestFoodOn(campusPlaces, morning, "meals") : null;
+    const firstCoffee = morning ? earliestFoodOn(campusPlaces, morning, "coffee") : null;
+    const tomorrowFood = document.getElementById("food-tomorrow");
+    tomorrowFood.hidden = !firstMeal && !firstCoffee;
+    tomorrowFood.innerHTML = [firstMeal ? `first meal: <button class="empty-now-spot" data-latest-food="${escapeHtml(foodKeyFor(firstMeal.place))}">${escapeHtml(firstMeal.place.name)}</button> at ${formatTime(firstMeal.minute)}` : "",
+      firstCoffee ? `first coffee: <button class="empty-now-spot" data-latest-food="${escapeHtml(foodKeyFor(firstCoffee.place))}">${escapeHtml(firstCoffee.place.name)}</button> at ${formatTime(firstCoffee.minute)}` : ""]
+      .filter(Boolean).join(" · ").replace(/^f/, "In the morning, f");
     // "Lately:" chips for food places opened recently at this school, each with an open (green) or closed (red) dot.
     const recentHere = recentFoodKeys.map((key) => campusPlaces.find((place) => foodKeyFor(place) === key)).filter(Boolean).filter((place) => foodKeyFor(place) !== expandedFoodKey);
     const recentFoodBox = document.getElementById("recent-food");
@@ -9330,7 +9402,7 @@
         const week = isExpanded ? `<dl class="week-hours">${foodWeekHours(place, now).map(({ label, text }) => `<dt>${label}</dt><dd>${text}</dd>`).join("")}</dl>` : "";
         return `<li><button class="food-text food-tap" data-food-key="${escapeHtml(foodKey)}" aria-expanded="${isExpanded}">
             <span class="food-name">${highlightMatch(place.name, foodSearchText)}${foodRatings[foodKey] ? ` <span class="rating-inline" aria-label="You rated it ${foodRatings[foodKey]} stars">${"★".repeat(foodRatings[foodKey])}</span>` : ""}</span>
-            <span class="status ${statusClass}">${status.text}</span>
+            <span class="status ${statusClass}">${status.text}${status.isOpen === false && foodOpensInText(place, now) ? ` (${foodOpensInText(place, now).replace("Opens in ", "in ").replace(/\.$/, "")})` : ""}</span>
             <span class="food-details">${place.kind}${miles === null ? "" : ` · ${describeDistance(miles)}`}</span>${foodNotes[foodKey] && !isExpanded
               ? `<span class="food-note-line">Note: ${escapeHtml(foodNotes[foodKey])}</span>` : ""}${week}</button>
           <button class="favorite food-favorite" data-food-favorite="${escapeHtml(foodKey)}" aria-pressed="${isFavorite}"
@@ -9580,7 +9652,7 @@
   });
 
   // What's new shows once for people who have used the app before (they've seen How it works), until they dismiss it.
-  const WHATS_NEW_VERSION = "2026-12-02";
+  const WHATS_NEW_VERSION = "2026-12-02b";
   try {
     document.getElementById("whats-new").hidden = !(localStorage.getItem("seenTips") === "yes" && localStorage.getItem("seenWhatsNew") !== WHATS_NEW_VERSION);
   } catch { /* storage unavailable: skip it */ }
@@ -11410,6 +11482,7 @@
     ["Panels", [["m", "Open or close the map"], ["f", "Open or close Food"], ["w", "This week's hours for every spot"], ["x", "Close Map, Food, Filters, and Sounds"],
       ["s", "Open Settings"], ["g", "Back to the top"], ["d", "Switch the theme (device, light, dark)"]]],
     ["The open spot", [["t", "Start a 25-minute timer there"], ["r", "Rate it"], ["n", "Write a note on it"], ["o", "Open its official hours page"]]],
+    ["Undo", [["z", "Undo or act on the latest message's button"]]],
     ["Study time", [["k", "Pause or resume the timer"], ["a", "Study again (your last session)"], ["l", "Log study time without the timer"], ["e", "Add an exam"], ["y", "Write or edit today's plan"], ["Shift+Y", "Mark today's plan done (or not)"], ["Shift+P", "Plan tomorrow (from 6pm)"]]],
     ["Help", [["?", "Show this list"], ["h", "Show How it works"]]],
   ];
@@ -11523,6 +11596,11 @@
         else showToast("Open a spot that's open now, then press t to start a 25-minute timer.");
       },
       ...Object.fromEntries([1, 2, 3, 4].map((number) => [String(number), () => document.querySelectorAll("#category-choices button")[number - 1]?.click()])),
+      z: () => {
+        // Only while the message is showing; a faded one keeps its button in the page but shouldn't act.
+        const undo = document.querySelector("#report-toast.show .toast-undo");
+        if (undo) undo.click(); else showToast("Nothing to undo right now.");
+      },
       o: () => {
         const link = document.querySelector(".spot.expanded .hours-source a");
         if (link) window.open(link.href, "_blank", "noopener"); else showToast("Open a spot first, then press o for its official hours page.");
