@@ -665,11 +665,11 @@
   <section class="tips whats-new" id="whats-new" aria-labelledby="whats-new-heading" hidden>
     <h2 id="whats-new-heading">What's new</h2>
     <ul>
+      <li>Settings lists of notes, ratings, and starred food show green and red open dots, with counts on each list; Show all again brings back hidden spots.</li>
+      <li>A search says how many matching spots are open.</li>
       <li>Closed now names the next spot to open. Back to says when you were there, and recent schools and searches show their counts.</li>
       <li>Settings: your ratings average, notes and ratings counts, your reporting streak, and study time per past exam.</li>
       <li>Each spot shows the closest other spot, what you mostly work on there, its share of your study time, and when you first studied there. Lists say how many spots are reported empty.</li>
-      <li>Food places show how long they're open today and this week. Press b to go back to your last spot.</li>
-      <li>Study time adds your goal days this month, weeks you met your goal, study days in the last 30, your top task, your best day this week, where your longest session was, and the time left to a usual day.</li>
     </ul>
     <button class="pick-spot" id="whats-new-done">Got it</button>
   </section>
@@ -1014,7 +1014,7 @@
       <button class="clear-reports" id="test-notification">Send a test notification</button>
     </div>
     <div class="setting" id="notes-setting" hidden>
-      <span class="offer-filter-label">My notes</span>
+      <span class="offer-filter-label" id="notes-label">My notes</span>
       <button class="clear-reports" id="copy-all-notes">Copy all my notes</button>
       <input type="search" id="notes-filter" class="food-search" placeholder="Find in my notes" aria-label="Find in my notes" hidden>
       <ul class="recent-sessions" id="notes-list"></ul>
@@ -1026,16 +1026,17 @@
       <button class="clear-reports" id="clear-ratings">Clear all my ratings</button>
     </div>
     <div class="setting" id="starred-food-setting" hidden>
-      <span class="offer-filter-label">Starred food</span>
+      <span class="offer-filter-label" id="starred-food-label">Starred food</span>
       <ul class="recent-sessions" id="starred-food-list"></ul>
     </div>
     <div class="setting" id="hidden-food-setting" hidden>
-      <span class="offer-filter-label">Food you hid</span>
+      <span class="offer-filter-label" id="hidden-food-label">Food you hid</span>
       <ul class="recent-sessions" id="hidden-food-list"></ul>
     </div>
     <div class="setting" id="hidden-setting" hidden>
-      <span class="offer-filter-label">Spots you hid</span>
+      <span class="offer-filter-label" id="hidden-label">Spots you hid</span>
       <ul class="recent-sessions" id="hidden-list"></ul>
+      <button class="clear-reports" id="unhide-all" hidden>Show all again</button>
     </div>
     <div class="setting" id="settings-exams">
       <span class="offer-filter-label" id="my-exams-label">My exams</span>
@@ -6364,6 +6365,19 @@
     const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(then.getFullYear(), then.getMonth(), then.getDate())) / 86400000);
     return days <= 0 ? "earlier today" : days === 1 ? "yesterday" : `${days} days ago`;
   }
+  // " 2 of them are open now." after a search count, when some matches are closed; "" otherwise.
+  function searchOpenText(openCount, total, when = "now") {
+    if (total < 2 || openCount >= total) return "";
+    return openCount === 0 ? ` None of them are open ${when}.` : ` ${openCount} of them ${openCount === 1 ? "is" : "are"} open ${when}.`;
+  }
+  // Items with open ones first, keeping their order otherwise.
+  function sortOpenFirst(items, isOpen) {
+    return [...items].sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)));
+  }
+  // "Spots you hid (3)", or the label alone with none.
+  function labelWithCount(label, count) {
+    return count ? `${label} (${count})` : label;
+  }
   // Your longest session, with where and when: { minutes, spot, date }, or null with none (the earliest wins a tie).
   function longestSessionDetail(log, spots) {
     if (!log.length) return null;
@@ -8271,13 +8285,23 @@
     // Starred and hidden food across all schools, by name.
     const foodName = (key) => key.split("|")[0];
     const foodSchool = (key) => campuses[foodPlaces.find((place) => foodKeyFor(place) === key)?.campus ?? "uiuc"].split(" (")[0];
-    const starredFood = foodFavoriteKeys.filter((key) => foodPlaces.some((place) => foodKeyFor(place) === key)).sort((a, b) => a.localeCompare(b));
+    // Each place's open (green) or closed (red) dot uses its own school's clock.
+    const placeFor = (key) => foodPlaces.find((place) => foodKeyFor(place) === key);
+    const foodOpenNow = (key) => foodStatus(placeFor(key), campusClock(placeFor(key).campus ?? "uiuc")).isOpen === true;
+    const foodDot = (key) => `<span class="status-dot ${foodOpenNow(key) ? "open" : "closed"}" aria-label="${foodOpenNow(key) ? "Open" : "Closed"}"></span>`;
+    const spotOpenNow = (spot) => openStatus(spot, campusClock(spot.campus)).isOpen === true;
+    const spotDot = (spot) => `<span class="status-dot ${spotOpenNow(spot) ? "open" : "closed"}" aria-label="${spotOpenNow(spot) ? "Open" : "Closed"}"></span>`;
+    const starredFood = sortOpenFirst(foodFavoriteKeys.filter((key) => placeFor(key)).sort((a, b) => a.localeCompare(b)), foodOpenNow);
     document.getElementById("starred-food-setting").hidden = starredFood.length === 0;
-    document.getElementById("starred-food-list").innerHTML = starredFood.map((key) => `<li><span>★ ${escapeHtml(foodName(key))} (${escapeHtml(foodSchool(key))})</span>
+    document.getElementById("starred-food-label").textContent = labelWithCount("Starred food", starredFood.length);
+    document.getElementById("starred-food-list").innerHTML = starredFood.map((key) => `<li><span>${foodDot(key)}★ ${escapeHtml(foodName(key))} (${escapeHtml(foodSchool(key))}) <span class="session-note">${escapeHtml(foodStatus(placeFor(key), campusClock(placeFor(key).campus ?? "uiuc")).text)}</span></span>
       <span class="exam-actions"><button class="clear-reports" data-open-food="${escapeHtml(key)}">Open</button>
       <button class="clear-reports" data-unstar-food="${escapeHtml(key)}" aria-label="Unstar ${escapeHtml(foodName(key))}">Unstar</button></span></li>`).join("");
     const hiddenFood = hiddenFoodKeys.filter((key) => foodPlaces.some((place) => foodKeyFor(place) === key)).sort((a, b) => a.localeCompare(b));
     document.getElementById("hidden-food-setting").hidden = hiddenFood.length === 0;
+    document.getElementById("hidden-food-label").textContent = labelWithCount("Food you hid", hiddenFood.length);
+    document.getElementById("hidden-label").textContent = labelWithCount("Spots you hid", hiddenAll.length);
+    document.getElementById("unhide-all").hidden = hiddenAll.length < 2;
     document.getElementById("hidden-food-list").innerHTML = hiddenFood.map((key) => `<li><span>${escapeHtml(foodName(key))} (${escapeHtml(foodSchool(key))})</span>
       <button class="clear-reports" data-unhide-food="${escapeHtml(key)}" aria-label="Show ${escapeHtml(foodName(key))} again">Show again</button></li>`).join("");
     document.getElementById("hidden-list").innerHTML = hiddenAll.map((spot) => `<li><span>${escapeHtml(spot.name)} (${escapeHtml(campuses[spot.campus ?? "uiuc"].split(" (")[0])})</span>
@@ -8297,21 +8321,22 @@
     const notesWritten = Object.values(spotNotes).filter((note) => note?.trim()).length;
     document.getElementById("jump-notes").textContent = notesWritten ? `Notes (${notesWritten})` : "Notes";
     document.getElementById("ratings-list").innerHTML = rated.map(({ spot, stars }) =>
-      `<li><span><span class="rating-inline" aria-hidden="true">${"★".repeat(stars)}</span><span class="visually-hidden">${stars} stars, </span> ${escapeHtml(spot.name)}${(spot.campus ?? "uiuc") !== selectedCampus ? ` (${escapeHtml(campuses[spot.campus ?? "uiuc"].split(" (")[0])})` : ""}</span>
+      `<li><span>${spotDot(spot)}<span class="rating-inline" aria-hidden="true">${"★".repeat(stars)}</span><span class="visually-hidden">${stars} stars, </span> ${escapeHtml(spot.name)}${(spot.campus ?? "uiuc") !== selectedCampus ? ` (${escapeHtml(campuses[spot.campus ?? "uiuc"].split(" (")[0])})` : ""}</span>
         <button class="clear-reports" data-open-rated="${spot.id}" aria-label="Open ${escapeHtml(spot.name)}">Open</button></li>`).join("")
-      + Object.entries(foodRatings).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([key, stars]) => `<li><span><span class="rating-inline" aria-hidden="true">${"★".repeat(stars)}</span><span class="visually-hidden">${stars} stars, </span> Food: ${escapeHtml(key.split("|")[0])}</span>
+      + Object.entries(foodRatings).filter(([key]) => placeFor(key)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([key, stars]) => `<li><span>${foodDot(key)}<span class="rating-inline" aria-hidden="true">${"★".repeat(stars)}</span><span class="visually-hidden">${stars} stars, </span> Food: ${escapeHtml(key.split("|")[0])}</span>
         <button class="clear-reports" data-open-food="${escapeHtml(key)}" aria-label="Open ${escapeHtml(key.split("|")[0])} in Food">Open</button></li>`).join("");
     const listing = notesListing(spotNotes, allSpots);
     const foodNoteRows = Object.entries(foodNotes).filter(([key, note]) => note?.trim() && foodPlaces.some((place) => foodKeyFor(place) === key));
     document.getElementById("notes-setting").hidden = listing.length === 0 && foodNoteRows.length === 0;
+    document.getElementById("notes-label").textContent = labelWithCount("My notes", listing.length + foodNoteRows.length);
     // With 4 or more notes, a box narrows the list by spot name or note text.
     const notesFilter = document.getElementById("notes-filter");
     notesFilter.hidden = listing.length + foodNoteRows.length < 4;
     const keepRow = (name, text) => filterNotesListing([{ name, text }], notesFilter.hidden ? "" : notesFilter.value).length > 0;
     document.getElementById("notes-list").innerHTML = listing.filter(({ spot }) => keepRow(spot.name, spotNotes[spot.id] ?? "")).map(({ spot, preview }) =>
-      `<li><span>${escapeHtml(spot.name)}${(spot.campus ?? "uiuc") !== selectedCampus ? ` (${escapeHtml(campuses[spot.campus ?? "uiuc"].split(" (")[0])})` : ""} · ${escapeHtml(preview)}</span>
+      `<li><span>${spotDot(spot)}${escapeHtml(spot.name)}${(spot.campus ?? "uiuc") !== selectedCampus ? ` (${escapeHtml(campuses[spot.campus ?? "uiuc"].split(" (")[0])})` : ""} · ${escapeHtml(preview)}${noteTimes[spot.id] ? ` <span class="session-note">${describeEdited(noteTimes[spot.id], Date.now())}</span>` : ""}</span>
         <button class="clear-reports" data-open-note="${spot.id}" aria-label="Open ${escapeHtml(spot.name)}">Open</button></li>`).join("")
-      + foodNoteRows.filter(([key, note]) => keepRow(key.split("|")[0], note)).map(([key, note]) => `<li><span>Food: ${escapeHtml(key.split("|")[0])} · ${escapeHtml(noteSnippet(note))}</span>
+      + foodNoteRows.filter(([key, note]) => keepRow(key.split("|")[0], note)).map(([key, note]) => `<li><span>${foodDot(key)}Food: ${escapeHtml(key.split("|")[0])} · ${escapeHtml(noteSnippet(note))}</span>
         <button class="clear-reports" data-open-food="${escapeHtml(key)}" aria-label="Open ${escapeHtml(key.split("|")[0])} in Food">Open</button></li>`).join("");
     let saved = "";
     try { for (const key of Object.keys(localStorage)) saved += key + (localStorage.getItem(key) ?? ""); } catch { /* storage unavailable */ }
@@ -8576,6 +8601,19 @@
     render();
     document.getElementById("settings").dispatchEvent(new Event("toggle"));
     showToast(`${spot?.name ?? "That spot"} is back in your list.`);
+  });
+  document.getElementById("unhide-all").addEventListener("click", () => {
+    const before = hiddenSpotIds;
+    hiddenSpotIds = [];
+    saveList("hiddenSpots", hiddenSpotIds);
+    render();
+    document.getElementById("settings").dispatchEvent(new Event("toggle"));
+    showToast(`${before.length} spots are back in your list.`, () => {
+      hiddenSpotIds = before;
+      saveList("hiddenSpots", hiddenSpotIds);
+      render();
+      document.getElementById("settings").dispatchEvent(new Event("toggle"));
+    });
   });
   for (const listId of ["starred-food-list", "hidden-food-list"]) {
     document.getElementById(listId).addEventListener("click", (event) => {
@@ -8999,7 +9037,9 @@
     const foodMatches = resultCount.startsWith("No spots") ? foodMatchCount(foodOnCampus(foodPlaces, selectedCampus), searchText, foodNotes) : 0;
     // Food lists show open places, so the hint says how many matches are open now.
     const openMatches = foodMatches ? foodMatchCount(foodToShow(foodOnCampus(foodPlaces, selectedCampus), now, "open").map(({ place }) => place), searchText, foodNotes) : 0;
-    document.getElementById("search-count").innerHTML = `${escapeHtml(resultCount)}${foodMatches ? ` <button class="link-button" data-search-food>${foodMatches} food ${foodMatches === 1 ? "place matches" : "places match"}${openMatches < foodMatches ? ` (${openMatches} open now)` : ""}. Show in Food</button>` : ""}`;
+    const openMatching = shown.openSpots.length + shown.favoriteSpots.filter((spot) => openStatus(spot, now).isOpen !== false).length;
+    const matchingTotal = shown.favoriteSpots.length + shown.openSpots.length + shown.closedSpots.length;
+    document.getElementById("search-count").innerHTML = `${escapeHtml(resultCount)}${searchOpenText(openMatching, matchingTotal, viewTime ? "then" : "now")}${foodMatches ? ` <button class="link-button" data-search-food>${foodMatches} food ${foodMatches === 1 ? "place matches" : "places match"}${openMatches < foodMatches ? ` (${openMatches} open now)` : ""}. Show in Food</button>` : ""}`;
     // Nearest first and Open longest keep the same groups, but reorder each one.
     const byDistance = (spots) => {
       if (sortMode === "near" && lastKnownLocation) return sortByDistance(spots, lastKnownLocation);
@@ -9971,7 +10011,7 @@
   });
 
   // What's new shows once for people who have used the app before (they've seen How it works), until they dismiss it.
-  const WHATS_NEW_VERSION = "2026-12-02g";
+  const WHATS_NEW_VERSION = "2026-12-02h";
   try {
     document.getElementById("whats-new").hidden = !(localStorage.getItem("seenTips") === "yes" && localStorage.getItem("seenWhatsNew") !== WHATS_NEW_VERSION);
   } catch { /* storage unavailable: skip it */ }
