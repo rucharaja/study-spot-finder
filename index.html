@@ -295,6 +295,7 @@
     margin: 4px 0 0; font-size: 1.05rem; font-weight: 700; color: var(--heading); }
   .category-heading span { color: var(--muted); font-size: .8rem; font-weight: 500; white-space: nowrap; }
   .category-heading .heading-empty { color: var(--empty); font-weight: 700; }
+  .empty-now-count { font-size: .8rem; font-weight: 500; color: var(--muted); }
   .meter-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; color: var(--muted); font-size: .8rem; }
   .key-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
   button.cancel { flex: 0 0 auto; min-width: 0; padding: 0 12px; color: var(--muted); border-color: transparent; }
@@ -665,11 +666,11 @@
   <section class="tips whats-new" id="whats-new" aria-labelledby="whats-new-heading" hidden>
     <h2 id="whats-new-heading">What's new</h2>
     <ul>
+      <li>Adding an exam shows its weekday and countdown, catches duplicates, and works with Enter; logging time shows when the session started.</li>
+      <li>Empty now counts its spots and lists the nearest first once your location is known.</li>
       <li>Settings lists of notes, ratings, and starred food show green and red open dots, with counts on each list; Show all again brings back hidden spots.</li>
       <li>A search says how many matching spots are open.</li>
       <li>Closed now names the next spot to open. Back to says when you were there, and recent schools and searches show their counts.</li>
-      <li>Settings: your ratings average, notes and ratings counts, your reporting streak, and study time per past exam.</li>
-      <li>Each spot shows the closest other spot, what you mostly work on there, its share of your study time, and when you first studied there. Lists say how many spots are reported empty.</li>
     </ul>
     <button class="pick-spot" id="whats-new-done">Got it</button>
   </section>
@@ -938,6 +939,7 @@
         <label for="log-date">Day</label><input type="date" id="log-date">
         <label for="log-end">Finished at</label><input type="time" id="log-end">
         <label for="log-task">Working on (optional)</label><input type="text" id="log-task" maxlength="60" placeholder="Like: CS 124 homework">
+        <p class="map-note" id="log-start" aria-live="polite"></p>
         <button class="offer" id="log-save">Add to my study time</button>
         <p class="location-problem" id="log-error" role="alert" hidden></p>
       </div>
@@ -1048,6 +1050,7 @@
         <input type="text" id="exam-place" maxlength="40" placeholder="Where (optional)" aria-label="Exam location (optional)">
         <button class="offer" id="add-exam">Add</button>
       </div>
+      <p class="map-note" id="exam-date-preview" aria-live="polite" hidden></p>
       <p class="location-problem" id="exam-error" role="alert" hidden>Add a name and a date.</p>
       <ul class="recent-sessions" id="exam-list"></ul>
       <button class="clear-reports" id="all-exams-calendar" hidden>Add all exams to my calendar</button>
@@ -6378,6 +6381,26 @@
   function labelWithCount(label, count) {
     return count ? `${label} (${count})` : label;
   }
+  // Whether an exam with this name (ignoring capitals and spaces at the ends) is already saved on this date.
+  function hasExam(examList, name, date) {
+    const clean = (name ?? "").trim().toLowerCase();
+    return examList.some((exam) => exam.date === date && exam.name.trim().toLowerCase() === clean);
+  }
+  // "Fri, Dec 11 · In 9 days" for a picked exam date, "" for none, or a note when it has passed.
+  function examDatePreview(date, now) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date ?? "")) return "";
+    const [year, month, day] = date.split("-").map(Number);
+    const picked = new Date(year, month - 1, day);
+    if (date < dateKeyFor(now)) return "That date has passed.";
+    return `${dayNames[picked.getDay()]}, ${monthNames[picked.getMonth()]} ${picked.getDate()} · ${examDaysText(date, now)}`;
+  }
+  // "Started at 2:30pm." for a session of `minutes` that finished at "HH:MM", or "" when either is missing.
+  function logStartText(minutes, end) {
+    const length = Number(minutes);
+    if (!/^\d{2}:\d{2}$/.test(end ?? "") || !Number.isFinite(length) || length < 1 || length > 600) return "";
+    const start = ((Number(end.slice(0, 2)) * 60 + Number(end.slice(3)) - Math.round(length)) % 1440 + 1440) % 1440;
+    return `Started at ${formatTime(start)}${Number(end.slice(0, 2)) * 60 + Number(end.slice(3)) < length ? " the day before" : ""}.`;
+  }
   // Your longest session, with where and when: { minutes, spot, date }, or null with none (the earliest wins a tie).
   function longestSessionDetail(log, spots) {
     if (!log.length) return null;
@@ -7115,7 +7138,9 @@
   let showClosed = alwaysShowClosed;
 
   function renderEmptyNow(now) {
-    const emptySpots = currentSpots().filter((spot) => isEmptyNow(spot, now, reports));
+    // Nearest first when your location is known, since the closest empty spot is the one to walk to.
+    const emptyHere = currentSpots().filter((spot) => isEmptyNow(spot, now, reports));
+    const emptySpots = lastKnownLocation ? sortByDistance(emptyHere, lastKnownLocation) : emptyHere;
     const panel = document.getElementById("empty-now");
     const message = noEmptySpotsMessage(currentSpots(), now, reports);
     panel.classList.toggle("no-empty-spots", Boolean(message));
@@ -7125,7 +7150,7 @@
       panel.textContent = message;
       return;
     }
-    panel.innerHTML = `<h2>Empty now</h2><ul>${emptySpots.map((spot) => {
+    panel.innerHTML = `<h2>Empty now${emptySpots.length > 1 ? ` <span class="empty-now-count">(${emptySpots.length}${lastKnownLocation ? ", nearest first" : ""})</span>` : ""}</h2><ul>${emptySpots.map((spot) => {
       const { area, report } = emptiestRecentReport(spot, now, reports);
       const status = openStatus(spot, now);
       return `<li><button class="empty-now-spot" data-focus-spot="${spot.id}">${spot.name}</button>${area ? ` · ${area.name}` : ""} · reported ${describeAge(report.time)}${status.closingSoon ? ` · ${status.text.toLowerCase()}` : ""}${lastKnownLocation ? ` · ${describeDistance(distanceMiles(lastKnownLocation, spot.location))}` : ""}</li>`;
@@ -8181,6 +8206,8 @@
   }
 
   function renderExams() {
+    // The date picker starts at today, since past exams can't be added.
+    document.getElementById("exam-date").min = dateKeyFor(new Date());
     // How many exams are left before the semester ends.
     const left = exams.filter((exam) => exam.date >= dateKeyFor(new Date()) && exam.date <= dateKeyFor(semesterEnd(new Date()))).length;
     document.getElementById("my-exams-label").textContent = left ? `My exams (${left} left this semester)` : "My exams";
@@ -8235,6 +8262,12 @@
   document.getElementById("add-exam").addEventListener("click", () => {
     const dateValue = document.getElementById("exam-date").value;
     const todayKey = dateKeyFor(new Date());
+    if (hasExam(exams, document.getElementById("exam-name").value, dateValue)) {
+      const examError = document.getElementById("exam-error");
+      examError.hidden = false;
+      examError.textContent = "That exam is already in your list for that day.";
+      return;
+    }
     const added = addExam(exams, document.getElementById("exam-name").value, dateValue, todayKey, document.getElementById("exam-time").value, document.getElementById("exam-place").value);
     const examError = document.getElementById("exam-error");
     examError.hidden = Boolean(added);
@@ -8246,6 +8279,7 @@
     document.getElementById("exam-date").value = "";
     document.getElementById("exam-time").value = "";
     document.getElementById("exam-place").value = "";
+    document.getElementById("exam-date-preview").hidden = true;
     renderExams();
     showToast("Exam added. The countdown is at the top of the page.");
   });
@@ -9026,6 +9060,8 @@
     renderReminderList();
     renderOutsideNote();
     renderQuickTimes();
+    // Planning is for later today or after, so the picker starts at now.
+    document.getElementById("view-time").min = timeInputValue(campusNow());
     renderLastSpot();
     renderRecentSpots();
     const list = document.getElementById("spot-list");
@@ -10011,7 +10047,7 @@
   });
 
   // What's new shows once for people who have used the app before (they've seen How it works), until they dismiss it.
-  const WHATS_NEW_VERSION = "2026-12-02h";
+  const WHATS_NEW_VERSION = "2026-12-02i";
   try {
     document.getElementById("whats-new").hidden = !(localStorage.getItem("seenTips") === "yes" && localStorage.getItem("seenWhatsNew") !== WHATS_NEW_VERSION);
   } catch { /* storage unavailable: skip it */ }
@@ -11138,8 +11174,31 @@
     document.getElementById("log-date").max = dateKeyFor(now);
     document.getElementById("log-end").value = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     document.getElementById("log-error").hidden = true;
+    renderLogStart();
     document.getElementById("log-minutes").focus();
   });
+  // The exam date's weekday and countdown as soon as it's picked, so a wrong day is easy to spot.
+  document.getElementById("exam-date").addEventListener("input", (event) => {
+    const preview = document.getElementById("exam-date-preview");
+    preview.textContent = examDatePreview(event.target.value, new Date());
+    preview.hidden = !preview.textContent;
+  });
+  // Enter in any exam field adds it, like the Add button.
+  for (const id of ["exam-name", "exam-date", "exam-time", "exam-place"]) {
+    document.getElementById(id).addEventListener("keydown", (event) => {
+      if (event.key === "Enter") document.getElementById("add-exam").click();
+    });
+  }
+  // When the logged session started, from its length and finish time.
+  function renderLogStart() {
+    document.getElementById("log-start").textContent = logStartText(document.getElementById("log-minutes").value, document.getElementById("log-end").value);
+  }
+  for (const id of ["log-minutes", "log-end"]) document.getElementById(id).addEventListener("input", renderLogStart);
+  for (const id of ["log-minutes", "log-date", "log-end", "log-task"]) {
+    document.getElementById(id).addEventListener("keydown", (event) => {
+      if (event.key === "Enter") document.getElementById("log-save").click();
+    });
+  }
   document.getElementById("log-save").addEventListener("click", () => {
     const before = studyLog;
     const result = addManualSession(studyLog, document.getElementById("log-spot").value, document.getElementById("log-minutes").value,
