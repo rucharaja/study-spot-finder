@@ -294,6 +294,7 @@
   .category-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
     margin: 4px 0 0; font-size: 1.05rem; font-weight: 700; color: var(--heading); }
   .category-heading span { color: var(--muted); font-size: .8rem; font-weight: 500; white-space: nowrap; }
+  .category-heading .heading-empty { color: var(--empty); font-weight: 700; }
   .meter-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; color: var(--muted); font-size: .8rem; }
   .key-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
   button.cancel { flex: 0 0 auto; min-width: 0; padding: 0 12px; color: var(--muted); border-color: transparent; }
@@ -664,10 +665,10 @@
   <section class="tips whats-new" id="whats-new" aria-labelledby="whats-new-heading" hidden>
     <h2 id="whats-new-heading">What's new</h2>
     <ul>
+      <li>Each spot shows the closest other spot, what you mostly work on there, its share of your study time, and when you first studied there. Lists say how many spots are reported empty.</li>
+      <li>Food places show how long they're open today and this week. Press b to go back to your last spot.</li>
       <li>Study time adds your goal days this month, weeks you met your goal, study days in the last 30, your top task, your best day this week, where your longest session was, and the time left to a usual day.</li>
-      <li>Press q to show a code a friend can scan to open the app.</li>
       <li>The Food button shows how many places are open (the small number), and Study time adds your earliest start and latest finish, your longest break, last week by now, and each top spot's share.</li>
-      <li>Press u for a spot you haven't tried, or j to jump to My exams.</li>
       <li>Study time shows when you last studied after a week off, your best streak, last month by this day, the spots you've used this semester, and your average study day.</li>
     </ul>
     <button class="pick-spot" id="whats-new-done">Got it</button>
@@ -6277,6 +6278,55 @@
     const [key, minutes] = days.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
     return { date: new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, Number(key.slice(8))), minutes };
   }
+  // The task you've spent the most time on at a spot, once it has 2 sessions there: { task, minutes }, or null.
+  function topTaskAt(log, spotId) {
+    const totals = {};
+    for (const entry of [...log].sort((a, b) => a.endTime - b.endTime)) {
+      const task = entry.task?.trim();
+      if (entry.spotId !== spotId || !task) continue;
+      const key = task.toLowerCase();
+      totals[key] = { task, minutes: (totals[key]?.minutes ?? 0) + entry.minutes, sessions: (totals[key]?.sessions ?? 0) + 1 };
+    }
+    const top = Object.values(totals).sort((a, b) => b.minutes - a.minutes)[0];
+    return top && top.sessions >= 2 ? { task: top.task, minutes: top.minutes } : null;
+  }
+  // The share of all your study time spent at a spot, as a whole percent, once you've studied at 2 spots; else null.
+  function spotShare(log, spotId) {
+    if (new Set(log.map((entry) => entry.spotId)).size < 2) return null;
+    const total = log.reduce((sum, entry) => sum + entry.minutes, 0);
+    const here = log.filter((entry) => entry.spotId === spotId).reduce((sum, entry) => sum + entry.minutes, 0);
+    return total && here ? Math.round((here * 100) / total) : null;
+  }
+  // The day you first studied at a spot, or null.
+  function firstStudiedAt(log, spotId) {
+    const times = log.filter((entry) => entry.spotId === spotId).map((entry) => entry.endTime);
+    return times.length ? new Date(Math.min(...times)) : null;
+  }
+  // The closest other spot at the same school: { spot, miles }, or null.
+  function closestOtherSpot(spot, spots) {
+    let best = null;
+    for (const other of spots) {
+      if (other.id === spot.id || (other.campus ?? "uiuc") !== (spot.campus ?? "uiuc")) continue;
+      const miles = distanceMiles(spot.location, other.location);
+      if (!best || miles < best.miles) best = { spot: other, miles };
+    }
+    return best;
+  }
+  // How many spots are open and reported empty right now.
+  function emptyCount(spots, now, reports) {
+    return spots.filter((spot) => isEmptyNow(spot, now, reports)).length;
+  }
+  // Minutes a food place is open on a date, or null when its hours aren't posted.
+  function foodOpenMinutesOn(place, date) {
+    const key = dateKeyFor(date);
+    if (place.unknownDates?.some(([start, end]) => key >= start && key <= end)) return null;
+    return foodHoursOn(place, date).reduce((total, [open, close]) => total + (close - open), 0);
+  }
+  // Days this month you studied at a spot.
+  function spotDaysThisMonth(log, spotId, now) {
+    const prefix = dateKeyFor(now).slice(0, 7);
+    return new Set(log.filter((entry) => entry.spotId === spotId && entry.endTime <= now.getTime()).map((entry) => dateKeyFor(new Date(entry.endTime))).filter((key) => key.startsWith(prefix))).size;
+  }
   // Your longest session, with where and when: { minutes, spot, date }, or null with none (the earliest wins a tie).
   function longestSessionDetail(log, spots) {
     if (!log.length) return null;
@@ -7641,12 +7691,17 @@
     filtersToggle.classList.toggle("active", selectedOfferIds.length > 0 || viewTime !== null);
   }
 
+  // "· 2 empty" in green after a section's open count, when reports say some spots are empty now.
+  function emptyHeading(spots, now) {
+    const count = emptyCount(spots, now, visibleReports());
+    return count ? ` <span class="heading-empty">· ${count} empty</span>` : "";
+  }
   function renderFavoritesSection(favoriteSpots, now) {
     if (favoriteSpots.length === 0) return;
     const openCount = favoriteSpots.filter((spot) => openStatus(spot, now).isOpen !== false).length;
     const section = document.createElement("section");
     section.className = "category-section";
-    section.innerHTML = `<h2 class="category-heading">Favorites <span>${openCount} of ${favoriteSpots.length} open</span></h2>`;
+    section.innerHTML = `<h2 class="category-heading">Favorites <span>${openCount} of ${favoriteSpots.length} open${emptyHeading(favoriteSpots, now)}</span></h2>`;
     for (const spot of favoriteSpots) section.appendChild(spotCard(spot, now));
     document.getElementById("spot-list").appendChild(section);
   }
@@ -7658,7 +7713,7 @@
     const section = document.createElement("section");
     section.className = "category-section";
     section.innerHTML = `<h2 class="category-heading">${categoryLabels(category, selectedCampus).heading}
-      <span>${sectionOpenSpots.length} of ${sectionOpenSpots.length + closedCount} open</span></h2>`;
+      <span>${sectionOpenSpots.length} of ${sectionOpenSpots.length + closedCount} open${emptyHeading(sectionOpenSpots, now)}</span></h2>`;
     for (const spot of sectionOpenSpots) section.appendChild(spotCard(spot, now));
     document.getElementById("spot-list").appendChild(section);
   }
@@ -7691,6 +7746,10 @@
       ? tryNearbyInstead(spot, spotsOnCampus(withoutHidden(allSpots, hiddenSpotIds), spot.campus ?? "uiuc"), nowAtSpot, visibleReports()) : null;
     const insteadLine = instead ? `<p class="instead-line">Open nearby instead: <button class="empty-now-spot" data-action="focus-spot" data-spot="${instead.spot.id}">${escapeHtml(instead.spot.name)}</button>,
       ${describeDistance(instead.miles)}, ${openStatus(instead.spot, nowAtSpot).text.toLowerCase()}.</p>` : "";
+    // When it's open, the closest other spot, for when this one turns out full.
+    const closest = instead ? null : closestOtherSpot(spot, withoutHidden(allSpots, hiddenSpotIds));
+    const closestLine = closest && closest.miles <= 1 ? `<p class="hours-source closest-other">Closest other spot: <button class="empty-now-spot" data-action="focus-spot" data-spot="${closest.spot.id}">${escapeHtml(closest.spot.name)}</button>,
+      ${walkMinutes(closest.miles)} min walk, ${openStatus(closest.spot, nowAtSpot).text.toLowerCase()}.</p>` : "";
     const opensIn = openStatus(spot, nowAtSpot).isOpen === false ? opensInText(spot, nowAtSpot) : "";
     const opensInLine = opensIn ? `<p class="hours-source opens-in">${opensIn}</p>` : "";
     // Your habits here, from your own sessions and reports.
@@ -7698,7 +7757,12 @@
     const longestHere = longestSessionAt(studyLog, spot.id);
     const emptyDay = emptiestDay(reportHistory, spot.id);
     const packedDay = emptiestDay(reportHistory, spot.id, "packed");
+    const taskHere = topTaskAt(studyLog, spot.id);
+    const shareHere = spotShare(studyLog, spot.id);
+    const firstHere = firstStudiedAt(studyLog, spot.id);
     const habits = [usualHour !== null ? `You usually start around ${formatTime(usualHour * 60)}` : "", longestHere >= 30 ? `longest session ${formatDuration(longestHere)}` : "",
+      taskHere ? `mostly ${taskHere.task} here (${formatDuration(taskHere.minutes)})` : "", shareHere ? `${shareHere}% of all your study time` : "",
+      firstHere ? `first studied here ${monthNames[firstHere.getMonth()]} ${firstHere.getDate()}${firstHere.getFullYear() !== new Date().getFullYear() ? `, ${firstHere.getFullYear()}` : ""}` : "",
       emptyDay ? `your reports say it's emptiest on ${emptyDay}` : "", packedDay && packedDay !== emptyDay ? `packed most on ${packedDay}` : ""].filter(Boolean);
     const habitsLine = habits.length ? `<p class="spot-stats spot-habits">${habits.join(" · ").replace(/^./, (letter) => letter.toUpperCase())}.</p>` : "";
     // The walk from the last spot you studied at, when it's another spot nearby.
@@ -7712,7 +7776,9 @@
     const leave = !viewTime && lastKnownLocation ? leaveByTime(spot, campusClock(spot.campus), distanceMiles(lastKnownLocation, spot.location), stay) : null;
     const leaveLine = leave ? `<p class="leave-by">Leave by ${formatTime(leave.leaveBy.getHours() * 60 + leave.leaveBy.getMinutes())} to get ${stay === 60 ? "an hour" : formatDuration(stay)} here before it closes at ${formatTime(leave.closesAt.getHours() * 60 + leave.closesAt.getMinutes())}.
       <button class="clear-reports" data-action="leave-reminder" data-spot="${spot.id}" data-leave="${realMoment(spot.campus ?? "uiuc", leave.leaveBy).getTime()}">${leaveTimers.has(spot.id) ? "Reminder set" : "Remind me"}</button></p>` : "";
+    const daysHere = spotDaysThisMonth(studyLog, spot.id, new Date());
     const lastVisit = [spotMinutesThisWeek(spot.id, studyLog, new Date()) ? `This week: ${formatDuration(spotMinutesThisWeek(spot.id, studyLog, new Date()))}.` : "",
+      daysHere >= 2 ? `Here on ${daysHere} days in ${monthNames[new Date().getMonth()]}.` : "",
       lastVisitText(spot.id, studyLog, new Date())].filter(Boolean).join(" ");
     const untilClose = !viewTime && openStatus(spot, campusClock(spot.campus)).isOpen === true ? minutesUntilClose(spot, campusClock(spot.campus)) : 0;
     const closeReminder = untilClose > 20 && untilClose < 24 * 60 ? `<button class="clear-reports" data-action="close-reminder" data-spot="${spot.id}" data-minutes="${untilClose}">${closeTimers.has(spot.id) ? "Closing reminder set" : "Remind me 15 min before it closes"}</button>` : "";
@@ -7723,7 +7789,7 @@
     const statsLine = stats.sessions || stats.reports ? `<p class="spot-stats">You: ${[
       stats.sessions ? `${stats.sessions} ${stats.sessions === 1 ? "session" : "sessions"} here (${formatDuration(stats.minutes)}${stats.sessions > 1 ? `, about ${formatDuration(Math.round(stats.minutes / stats.sessions))} each` : ""})` : "",
       stats.reports ? `${stats.reports} ${stats.reports === 1 ? "report" : "reports"}` : ""].filter(Boolean).join(", ")}.${lastVisit ? ` ${lastVisit}.` : ""}</p>` : "";
-    return `${insteadLine}${opensInLine}${leaveLine}${walkLine}${offerTags}${timeline}${weekLine}<dl class="week-hours" aria-label="${nextWeekSpotIds.has(spot.id) ? "Hours next week" : "Hours this week"}">${hours}</dl>${weekToggle}${closureLine}${staleLine}${sourceLine}${shareHours}<button class="clear-reports share-hours" data-action="spot-qr" data-spot="${spot.id}">Show a code for this spot</button>
+    return `${insteadLine}${opensInLine}${leaveLine}${walkLine}${offerTags}${timeline}${weekLine}<dl class="week-hours" aria-label="${nextWeekSpotIds.has(spot.id) ? "Hours next week" : "Hours this week"}">${hours}</dl>${weekToggle}${closureLine}${staleLine}${sourceLine}${closestLine}${shareHours}<button class="clear-reports share-hours" data-action="spot-qr" data-spot="${spot.id}">Show a code for this spot</button>
       <div class="app-qr spot-qr" id="spot-qr-${spot.id}" hidden></div>${closeReminder}${ratingRow}${statsLine}${habitsLine}${sessionsHereHtml(spot)}
       <div class="notes"><label for="note-${spot.id}">My notes (only on this device)</label>
         <textarea id="note-${spot.id}" data-note-spot="${spot.id}" rows="2" maxlength="${NOTE_LIMIT}"
@@ -9592,7 +9658,12 @@
         const foodKey = foodKeyFor(place);
         const isFavorite = foodFavoriteKeys.includes(foodKey);
         const isExpanded = expandedFoodKey === foodKey;
-        const week = isExpanded ? `<dl class="week-hours">${foodWeekHours(place, now).map(({ label, text }) => `<dt>${label}</dt><dd>${text}</dd>`).join("")}</dl>` : "";
+        // Hours open today and over the week, from the same posted hours as the table.
+        const openToday = isExpanded ? foodOpenMinutesOn(place, now) : null;
+        const weekMinutes = isExpanded ? [0, 1, 2, 3, 4, 5, 6].map((ahead) => foodOpenMinutesOn(place, daysLater(now, ahead))) : [];
+        const weekTotal = weekMinutes.every((minutes) => minutes !== null) ? weekMinutes.reduce((total, minutes) => total + minutes, 0) : null;
+        const openSummary = isExpanded && (openToday || weekTotal) ? `<span class="food-note-line food-open-summary">${[openToday ? `Open ${formatDuration(openToday)} today` : "", weekTotal ? `${Math.round(weekTotal / 60)} h over these 7 days` : ""].filter(Boolean).join(" · ")}</span>` : "";
+        const week = isExpanded ? `${openSummary}<dl class="week-hours">${foodWeekHours(place, now).map(({ label, text }) => `<dt>${label}</dt><dd>${text}</dd>`).join("")}</dl>` : "";
         return `<li><button class="food-text food-tap" data-food-key="${escapeHtml(foodKey)}" aria-expanded="${isExpanded}">
             <span class="food-name">${highlightMatch(place.name, foodSearchText)}${foodRatings[foodKey] ? ` <span class="rating-inline" aria-label="You rated it ${foodRatings[foodKey]} stars">${"★".repeat(foodRatings[foodKey])}</span>` : ""}</span>
             <span class="status ${statusClass}">${status.text}${status.isOpen === false && foodOpensInText(place, now) ? ` (${foodOpensInText(place, now).replace("Opens in ", "in ").replace(/\.$/, "")})` : ""}</span>
@@ -9845,7 +9916,7 @@
   });
 
   // What's new shows once for people who have used the app before (they've seen How it works), until they dismiss it.
-  const WHATS_NEW_VERSION = "2026-12-02e";
+  const WHATS_NEW_VERSION = "2026-12-02f";
   try {
     document.getElementById("whats-new").hidden = !(localStorage.getItem("seenTips") === "yes" && localStorage.getItem("seenWhatsNew") !== WHATS_NEW_VERSION);
   } catch { /* storage unavailable: skip it */ }
@@ -11671,7 +11742,7 @@
   // Grouped so the list is easy to scan as it grows.
   const shortcutGroups = [
     ["Find a spot", [["/", "Search spots"], ["Enter", "In the search box, open the top spot"], ["Esc", "Clear the search, then leave the box or close an open spot"],
-      ["1–4", "All, then each kind of place"], ["↑ ↓", "Move between spots (once one is selected)"], ["c", "Show or hide closed spots"], ["p", "Pick a spot for me"], ["v", "Show what's open at another time"], ["u", "Pick a spot you haven't studied at"]]],
+      ["1–4", "All, then each kind of place"], ["↑ ↓", "Move between spots (once one is selected)"], ["c", "Show or hide closed spots"], ["p", "Pick a spot for me"], ["v", "Show what's open at another time"], ["b", "Back to your last spot"], ["u", "Pick a spot you haven't studied at"]]],
     ["Panels", [["m", "Open or close the map"], ["f", "Open or close Food"], ["w", "This week's hours for every spot"], ["i", "Distances from a spot (\"Or I'm at\" in the map)"], ["x", "Close Map, Food, Filters, and Sounds"],
       ["s", "Open Settings"], ["j", "Jump to My exams"], ["q", "Show a code to scan, to open this app on a phone"], ["g", "Back to the top"], ["d", "Switch the theme (device, light, dark)"]]],
     ["The open spot", [["t", "Start a 25-minute timer there"], ["r", "Rate it"], ["n", "Write a note on it"], ["o", "Open its official hours page"]]],
@@ -11736,6 +11807,10 @@
         if (button) button.click(); else showToast(studyLog.length ? "You've studied at every spot here. Try another school." : "Study somewhere first, then press u to pick a spot you haven't tried.");
       },
       j: () => openSettingsAt("settings-exams"),
+      b: () => {
+        const button = document.getElementById("last-spot");
+        if (!button.hidden) button.click(); else showToast("Study at a spot first, then press b to go back to it.");
+      },
       q: () => {
         const button = document.getElementById("show-qr");
         document.getElementById("settings").open = true;
