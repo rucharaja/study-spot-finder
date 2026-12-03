@@ -665,11 +665,11 @@
   <section class="tips whats-new" id="whats-new" aria-labelledby="whats-new-heading" hidden>
     <h2 id="whats-new-heading">What's new</h2>
     <ul>
+      <li>Closed now names the next spot to open. Back to says when you were there, and recent schools and searches show their counts.</li>
+      <li>Settings: your ratings average, notes and ratings counts, your reporting streak, and study time per past exam.</li>
       <li>Each spot shows the closest other spot, what you mostly work on there, its share of your study time, and when you first studied there. Lists say how many spots are reported empty.</li>
       <li>Food places show how long they're open today and this week. Press b to go back to your last spot.</li>
       <li>Study time adds your goal days this month, weeks you met your goal, study days in the last 30, your top task, your best day this week, where your longest session was, and the time left to a usual day.</li>
-      <li>The Food button shows how many places are open (the small number), and Study time adds your earliest start and latest finish, your longest break, last week by now, and each top spot's share.</li>
-      <li>Study time shows when you last studied after a week off, your best streak, last month by this day, the spots you've used this semester, and your average study day.</li>
     </ul>
     <button class="pick-spot" id="whats-new-done">Got it</button>
   </section>
@@ -1021,6 +1021,7 @@
     </div>
     <div class="setting" id="ratings-setting" hidden>
       <span class="offer-filter-label">My ratings</span>
+      <p class="map-note" id="ratings-summary" hidden></p>
       <ul class="recent-sessions" id="ratings-list"></ul>
       <button class="clear-reports" id="clear-ratings">Clear all my ratings</button>
     </div>
@@ -6327,6 +6328,42 @@
     const prefix = dateKeyFor(now).slice(0, 7);
     return new Set(log.filter((entry) => entry.spotId === spotId && entry.endTime <= now.getTime()).map((entry) => dateKeyFor(new Date(entry.endTime))).filter((key) => key.startsWith(prefix))).size;
   }
+  // How many spots at a school a search would show.
+  function searchMatchCount(spots, term, notes = {}) {
+    return spots.filter((spot) => matchesSearch(spot, term, notes[spot.id] ?? "")).length;
+  }
+  // Your ratings of spots and food together: { count, average (one decimal), fives }, or null with none.
+  function ratingSummary(spotRatings, foodRatings = {}) {
+    const stars = [...Object.values(spotRatings), ...Object.values(foodRatings)].filter((value) => value >= 1 && value <= 5);
+    if (!stars.length) return null;
+    return { count: stars.length, average: Math.round((stars.reduce((total, value) => total + value, 0) / stars.length) * 10) / 10, fives: stars.filter((value) => value === 5).length };
+  }
+  // Days in a row, ending today or yesterday, with at least one report.
+  function reportDayStreak(history, now) {
+    const days = new Set(history.filter((report) => report.time <= now.getTime()).map((report) => dateKeyFor(new Date(report.time))));
+    let day = days.has(dateKeyFor(now)) ? now : daysLater(now, -1);
+    let streak = 0;
+    while (days.has(dateKeyFor(day))) {
+      streak += 1;
+      day = daysLater(day, -1);
+    }
+    return streak;
+  }
+  // The day of your first report, or null.
+  function firstReportDate(history) {
+    return history.length ? new Date(Math.min(...history.map((report) => report.time))) : null;
+  }
+  // Average study time for exams you studied for (by matching task name), once there are 2; else 0.
+  function averageExamStudy(examList, log) {
+    const studied = examList.map((exam) => examStudyMinutes(exam, log)).filter((minutes) => minutes > 0);
+    return studied.length >= 2 ? Math.round(studied.reduce((total, minutes) => total + minutes, 0) / studied.length) : 0;
+  }
+  // When you were last at a spot, in words: "earlier today", "yesterday", or "3 days ago".
+  function lastSpotWhen(time, now) {
+    const then = new Date(time);
+    const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(then.getFullYear(), then.getMonth(), then.getDate())) / 86400000);
+    return days <= 0 ? "earlier today" : days === 1 ? "yesterday" : `${days} days ago`;
+  }
   // Your longest session, with where and when: { minutes, spot, date }, or null with none (the earliest wins a tie).
   function longestSessionDetail(log, spots) {
     if (!log.length) return null;
@@ -7096,7 +7133,9 @@
     line.hidden = total === 0;
     const today = reportsTodayCount(reportHistory, new Date());
     const levels = reportLevelCounts(reportHistory);
-    line.innerHTML = total ? `You've reported ${total} ${total === 1 ? "time" : "times"}, ${thisWeek} this week${today ? ` (${today} today)` : ""}: ${["empty", "some", "packed"].filter((level) => levels[level])
+    const firstReport = firstReportDate(reportHistory);
+    const reportStreak = reportDayStreak(reportHistory, new Date());
+    line.innerHTML = total ? `You've reported ${total} ${total === 1 ? "time" : "times"}${firstReport && total > 1 ? ` since ${monthNames[firstReport.getMonth()]} ${firstReport.getDate()}` : ""}, ${thisWeek} this week${today ? ` (${today} today)` : ""}${reportStreak >= 2 ? `, ${reportStreak} days in a row` : ""}: ${["empty", "some", "packed"].filter((level) => levels[level])
       .map((level) => `<span class="floor-level ${level}">${levels[level]} ${busynessLabels[level].toLowerCase()}</span>`).join(", ")}. Thanks for helping others find a seat.${mostReportedSpot(reportHistory, allSpots) ? ` Most reported: ${escapeHtml(mostReportedSpot(reportHistory, allSpots).spot.name)} (${mostReportedSpot(reportHistory, allSpots).count}).` : ""}` : "";
   }
 
@@ -7696,6 +7735,13 @@
     const count = emptyCount(spots, now, visibleReports());
     return count ? ` <span class="heading-empty">· ${count} empty</span>` : "";
   }
+  // " · next to open: Main Library, 7am" for the Closed now button, or "" when none is known.
+  function nextOpeningText(closedSpots, now) {
+    const first = firstToOpen(closedSpots, now);
+    if (!first) return "";
+    const day = dateKeyFor(first.time) === dateKeyFor(now) ? "" : dateKeyFor(first.time) === dateKeyFor(daysLater(now, 1)) ? "tomorrow " : `${dayNames[first.time.getDay()]} `;
+    return ` · next to open: ${escapeHtml(first.spot.name)}, ${day}${formatTime(first.time.getHours() * 60 + first.time.getMinutes())}`;
+  }
   function renderFavoritesSection(favoriteSpots, now) {
     if (favoriteSpots.length === 0) return;
     const openCount = favoriteSpots.filter((spot) => openStatus(spot, now).isOpen !== false).length;
@@ -8025,7 +8071,7 @@
     }
     const status = openStatus(spot, campusClock(spot.campus));
     button.dataset.spot = spot.id;
-    button.innerHTML = `<span>Back to ${escapeHtml(spot.name)}</span><span class="last-spot-status ${status.isOpen === false ? "closed" : "open"}">${status.text}</span>`;
+    button.innerHTML = `<span>Back to ${escapeHtml(spot.name)}${lastSpot?.time ? `, ${lastSpotWhen(lastSpot.time, new Date())}` : ""}</span><span class="last-spot-status ${status.isOpen === false ? "closed" : "open"}">${status.text}</span>`;
     // One tap to start your usual session there, when it's open and no timer is running.
     const start = document.getElementById("last-spot-start");
     const length = usualMinutes ?? 25;
@@ -8162,7 +8208,8 @@
     document.getElementById("clear-past-exams").hidden = past.length === 0;
     const feelings = { great: "Great", ok: "OK", rough: "Rough" };
     const feelingSummary = examFeelingsSummary(exams.filter((exam) => exam.date < dateKeyFor(now)));
-    document.getElementById("past-exams-heading").textContent = `Recent exams: how did it go?${feelingSummary ? ` So far: ${feelingSummary}.` : ""}`;
+    const perExam = averageExamStudy(exams.filter((exam) => exam.date < dateKeyFor(now)), studyLog);
+    document.getElementById("past-exams-heading").textContent = `Recent exams: how did it go?${feelingSummary ? ` So far: ${feelingSummary}.` : ""}${perExam ? ` You studied about ${formatDuration(perExam)} for each.` : ""}`;
     document.getElementById("past-exam-list").innerHTML = past.map((exam) => {
       const [year, month, day] = exam.date.split("-").map(Number);
       const studied = examStudyMinutes(exam, studyLog);
@@ -8243,6 +8290,12 @@
     document.getElementById("jump-ratings").hidden = rated.length === 0 && Object.keys(foodRatings).length === 0;
     document.getElementById("jump-notes").hidden = !Object.values(spotNotes).some((note) => note?.trim());
     document.getElementById("ratings-setting").hidden = rated.length === 0 && Object.keys(foodRatings).length === 0;
+    const ratingsAll = ratingSummary(spotRatings, foodRatings);
+    document.getElementById("ratings-summary").hidden = !ratingsAll || ratingsAll.count < 2;
+    document.getElementById("ratings-summary").textContent = ratingsAll ? `${ratingsAll.count} ratings, ${ratingsAll.average} stars on average${ratingsAll.fives ? ` · ${ratingsAll.fives} rated 5 stars` : ""}.` : "";
+    document.getElementById("jump-ratings").textContent = ratingsAll ? `Ratings (${ratingsAll.count})` : "Ratings";
+    const notesWritten = Object.values(spotNotes).filter((note) => note?.trim()).length;
+    document.getElementById("jump-notes").textContent = notesWritten ? `Notes (${notesWritten})` : "Notes";
     document.getElementById("ratings-list").innerHTML = rated.map(({ spot, stars }) =>
       `<li><span><span class="rating-inline" aria-hidden="true">${"★".repeat(stars)}</span><span class="visually-hidden">${stars} stars, </span> ${escapeHtml(spot.name)}${(spot.campus ?? "uiuc") !== selectedCampus ? ` (${escapeHtml(campuses[spot.campus ?? "uiuc"].split(" (")[0])})` : ""}</span>
         <button class="clear-reports" data-open-rated="${spot.id}" aria-label="Open ${escapeHtml(spot.name)}">Open</button></li>`).join("")
@@ -8971,7 +9024,7 @@
     for (const category of spotCategories) renderCategorySection(category, openSpots, closedSpots, now);
     if (closedSpots.length) {
       list.insertAdjacentHTML("beforeend", `<button class="closed-toggle" data-action="toggle-closed"
-        aria-expanded="${showClosed}">Closed ${viewTime ? "then" : "now"} (${closedSpots.length})</button>`);
+        aria-expanded="${showClosed}">Closed ${viewTime ? "then" : "now"} (${closedSpots.length})${nextOpeningText(closedSpots, now)}</button>`);
       if (showClosed) {
         const closedList = document.createElement("div");
         closedList.className = "closed-spots";
@@ -9387,8 +9440,10 @@
     const box = document.getElementById("recent-schools");
     const others = recentCampuses.filter((campus) => campus !== selectedCampus).slice(0, 3);
     box.hidden = others.length === 0;
+    // Each school shows how many of its spots are open right now there.
+    const openThere = others.length ? openCountsByCampus(withoutHidden(allSpots, hiddenSpotIds)) : {};
     box.innerHTML = others.length ? `<span>Recent:</span>${others.map((campus) =>
-      `<button class="offer" data-recent-campus="${campus}">${campuses[campus]}</button>`).join("")}<button class="clear-reports" data-clear-recent-schools aria-label="Clear recent schools">Clear</button>` : "";
+      `<button class="offer" data-recent-campus="${campus}">${campuses[campus]} <span class="filter-count" aria-label="(${openThere[campus]} open)">${openThere[campus]}</span></button>`).join("")}<button class="clear-reports" data-clear-recent-schools aria-label="Clear recent schools">Clear</button>` : "";
   }
   document.getElementById("recent-schools").addEventListener("click", (event) => {
     if (event.target.closest("[data-clear-recent-schools]")) {
@@ -9916,7 +9971,7 @@
   });
 
   // What's new shows once for people who have used the app before (they've seen How it works), until they dismiss it.
-  const WHATS_NEW_VERSION = "2026-12-02f";
+  const WHATS_NEW_VERSION = "2026-12-02g";
   try {
     document.getElementById("whats-new").hidden = !(localStorage.getItem("seenTips") === "yes" && localStorage.getItem("seenWhatsNew") !== WHATS_NEW_VERSION);
   } catch { /* storage unavailable: skip it */ }
@@ -11961,7 +12016,7 @@
     const show = document.activeElement === searchBox && !searchBox.value.trim() && recentSearches.length > 0;
     box.hidden = !show;
     box.innerHTML = show ? `<span>Recent:</span>${recentSearches.map((term) =>
-      `<button class="offer" data-recent-search="${escapeHtml(term)}">${escapeHtml(term)}</button>`).join("")}<button class="clear-reports" data-clear-recent-searches aria-label="Clear recent searches">Clear</button>` : "";
+      `<button class="offer" data-recent-search="${escapeHtml(term)}">${escapeHtml(term)} <span class="filter-count" aria-label="(${searchMatchCount(currentSpots(), term, spotNotes)} spots here)">${searchMatchCount(currentSpots(), term, spotNotes)}</span></button>`).join("")}<button class="clear-reports" data-clear-recent-searches aria-label="Clear recent searches">Clear</button>` : "";
   }
   document.getElementById("spot-search").addEventListener("change", (event) => {
     recentSearches = addRecentSearch(recentSearches, event.target.value);
