@@ -2120,7 +2120,7 @@
   // Where each campus's food hours come from, shown under the food list.
   const osmFoodNote = "Restaurant and cafe hours come from OpenStreetMap volunteers, checked in 2026. They can be out of date and don't include holidays, so call ahead if it matters.";
   const foodSourceNotes = {
-    ucla: "Hours are from UCLA Dining and ASUCLA, which post one week at a time. This is Thanksgiving week, so from Nov 30 on every place says \"Hours TBD\" until it's checked again.",
+    ucla: "Hours are from UCLA Dining and ASUCLA, which post one week at a time. This is finals week, Dec 6 to 12, so after that every place says \"Hours TBD\" until it's checked again.",
     msu: "Hours are from Eat at State (MSU Culinary Services), including Thanksgiving break and the 3pm closing on Dec 18. Winter break hours aren't posted yet, so from Dec 19 on every place says \"Hours TBD\".",
     uw: "Hours are from UW Housing & Food Services, which posts autumn quarter hours only. Thanksgiving week and everything from Dec 19 on say \"Hours TBD\", except days a building is posted closed.",
     usc: "Hours are from USC Hospitality, including Thanksgiving week. Regular hours are posted through Dec 4; finals, winter break, and spring aren't posted yet, so from Dec 5 on days say \"Hours TBD\".",
@@ -3248,6 +3248,45 @@
   const northCampusCenter = [34.07447, -118.44202];
   const anderson = [34.07399, -118.44356];
   const yrl = [34.075, -118.4415];
+  // Finals week (Sun Dec 6 to Sat Dec 12), from the same two pages, checked 2026-12-06, Sunday first. ASUCLA lists the
+  // Ackerman and Kerckhoff buildings closed on Wednesday Dec 9 but their restaurants open, so that day is unconfirmed for
+  // the places inside them. Epicuria at Ackerman's Friday differs between the two pages, so it is unconfirmed too.
+  const uclaFinalsWeek = {
+    "De Neve Dining": [[[540, 600], [660, 900], [1020, 1260], [1320, 1440]], [[420, 600], [660, 840], [1020, 1260], [1320, 1440]], [[420, 600], [660, 840], [1020, 1260], [1320, 1440]], [[420, 600], [660, 840], [1020, 1260], [1320, 1440]], [[420, 600], [660, 840], [1020, 1260], [1320, 1440]], [[420, 600], [660, 840], [1020, 1260], [1320, 1440]], [[540, 600], [660, 900], [1020, 1260], [1320, 1440]]],
+    "Bruin Plate": [[[420, 600], [660, 840], [1020, 1260]], [[420, 540], [660, 840], [1020, 1260]], [[420, 540], [660, 840], [1020, 1260]], [[420, 540], [660, 840], [1020, 1260]], [[420, 540], [660, 840], [1020, 1260]], [[420, 540], [660, 840], [1020, 1260]], [[420, 600], [660, 840], [1020, 1260]]],
+    "Epicuria at Covel": [[[1020, 1260]], [[660, 900], [1020, 1260]], [[660, 900], [1020, 1260]], [[660, 900], [1020, 1260]], [[660, 900], [1020, 1260]], [[660, 900]], []],
+    "Feast at Rieber": [[], [[660, 840], [1020, 1260]], [[660, 840], [1020, 1260]], [[660, 840], [1020, 1260]], [[660, 840], [1020, 1260]], [[660, 840], [1020, 1260]], []],
+    "Bruin Café (Sproul Hall)": [[[660, 900], [960, 1260]], [[420, 600], [660, 900], [960, 1260]], [[420, 600], [660, 900], [960, 1260]], [[420, 600], [660, 900], [960, 1260]], [[420, 600], [660, 900], [960, 1260]], [[420, 600], [660, 900], [960, 1260]], [[660, 900], [960, 1260]]],
+    "Café 1919 (Delta Terrace)": [[], [[660, 900], [1020, 1260]], [[660, 900], [1020, 1260]], [[660, 900], [1020, 1260]], [[660, 900], [1020, 1260]], [[660, 900], [1020, 1260]], []],
+    "Rendezvous (Rieber Terrace)": [[[660, 900], [1020, 1260]], [[660, 900], [1020, 1260]], [[660, 900], [1020, 1260]], [[660, 900], [1020, 1260]], [[660, 900], [1020, 1260]], [[660, 900], [1020, 1260]], [[660, 900], [1020, 1260]]],
+    "The Drey (Olympic Hall)": [[], [[420, 900]], [[420, 900]], [[420, 900]], [[420, 900]], [[420, 900]], []],
+    "The Study at Hedrick": [[[660, 900], [1020, 1440]], [[420, 600], [660, 900], [1020, 1440]], [[420, 600], [660, 900], [1020, 1440]], [[420, 600], [660, 900], [1020, 1440]], [[420, 600], [660, 900], [1020, 1440]], [[420, 600], [660, 900], [1020, 1440]], [[660, 900], [1020, 1440]]],
+    "Epicuria at Ackerman": [[], [[660, 960], [1020, 1260]], [[660, 960], [1020, 1260]], [[660, 960], [1020, 1260]], [[660, 960], [1020, 1260]], [[660, 960], [1020, 1260]], []],
+    "Anderson Cafe": [[[540, 840]], [[480, 1080]], [[480, 1080]], [[480, 1080]], [[480, 1080]], [[480, 960]], []],
+    "Café 451 (Young Research Library)": [[[780, 1140]], [[480, 1020]], [[480, 1020]], [[480, 1020]], [[480, 1020]], [[480, 960]], []],
+    "LuValle Commons": [[], [[420, 1020]], [[420, 1020]], [[420, 1020]], [[420, 1020]], [[420, 960]], []],
+    "Jimmy's Coffeehouse (LuValle Commons)": [[], [[420, 1020]], [[420, 1020]], [[420, 1020]], [[420, 1020]], [[420, 960]], []],
+    "Northern Lights (North Campus Student Center)": [[], [[600, 960]], [[600, 960]], [[600, 960]], [[600, 960]], [[600, 960]], []],
+    "Blaze Pizza (Court of Sciences)": [[], [[630, 960]], [[630, 960]], [[630, 960]], [[630, 960]], [[630, 960]], []],
+    "Southern Lights (Court of Sciences)": [[], [[450, 1020]], [[450, 1020]], [[450, 1020]], [[450, 1020]], [[450, 1020]], []],
+    "Subway (Court of Sciences)": [[], [[420, 1080]], [[420, 1080]], [[420, 1080]], [[420, 1080]], [[420, 1020]], []],
+    "Yoshinoya (Court of Sciences)": [[], [[540, 1080]], [[540, 1080]], [[540, 1080]], [[540, 1080]], [[540, 1020]], []],
+    "Bomb Shelter (Court of Sciences)": [[], [[660, 1020]], [[660, 1020]], [[660, 1020]], [[660, 1020]], [[660, 1020]], []],
+    "Bruin Buzz (Ackerman)": [[[600, 960]], [[480, 960]], [[480, 960]], [[480, 960]], [[480, 960]], [[480, 960]], []],
+    "Kerckhoff Coffee House": [[[540, 1020]], [[420, 1080]], [[420, 1080]], [[420, 1080]], [[420, 1080]], [[420, 1020]], []],
+    "Kikka Sushi (Ackerman)": [[], [[600, 1140]], [[600, 1140]], [[600, 1140]], [[600, 1140]], [[600, 1140]], []],
+    "Lollicup Fresh (Ackerman)": [[], [[600, 1080]], [[600, 1080]], [[600, 1080]], [[600, 1080]], [[600, 1080]], []],
+    "Panda Express (Ackerman)": [[[600, 960]], [[570, 1230]], [[570, 1230]], [[570, 1230]], [[570, 1230]], [[570, 1200]], [[600, 1020]]],
+    "Taco Bell (Ackerman)": [[], [[630, 960]], [[630, 960]], [[630, 960]], [[630, 960]], [[630, 960]], []],
+    "Veggie Grill (Ackerman)": [[[600, 960]], [[600, 1260]], [[600, 1080]], [[600, 1260]], [[600, 1260]], [[600, 1260]], [[600, 1140]]],
+    "Carl's Jr (Ackerman)": [[[540, 960]], [[420, 1200]], [[420, 1200]], [[420, 1200]], [[420, 1200]], [[420, 1200]], [[540, 960]]],
+    "Music Café (Ostin Music Center)": [[], [[480, 960]], [[480, 960]], [[480, 960]], [[480, 960]], [[480, 900]], []],
+    "Wetzel's Pretzels (Ackerman)": [[], [[600, 1080]], [[600, 1080]], [[600, 1080]], [[600, 1080]], [[600, 1080]], []],
+    "Sambazon (Ackerman)": [[[600, 900]], [[540, 1080]], [[540, 1080]], [[540, 1080]], [[540, 1080]], [[540, 1080]], [[600, 900]]],
+    "Greenhouse (Ackerman)": [[], [[660, 960]], [[660, 960]], [[660, 960]], [[660, 960]], [[660, 960]], []],
+    "Hilltop Shop (Covel Commons)": [[[720, 1440]], [[540, 1440]], [[540, 1440]], [], [[540, 1440]], [[540, 960]], []],
+  };
+  const uclaFinalsWeekUnconfirmed = { "Epicuria at Ackerman": [["2026-12-11", "2026-12-11"]] };
   const uclaFoodPlaces = [
     { name: "De Neve Dining", kind: uclaHallKind, isHall: true, location: [34.07032, -118.45018],
       hours: Array(7).fill([[420, 600], [660, 840], [1020, 1260], [1320, 1440]]),
@@ -3348,8 +3387,11 @@
     { name: "Hilltop Shop (Covel Commons)", kind: "Fast food · market", location: covelCommons,
       hours: Array(7).fill([[540, 1440]]),
       specialHours: { "2026-11-25": [[540, 1020]], "2026-11-26": [], "2026-11-27": [], "2026-11-28": [], "2026-11-29": [[720, 1440]] } },
-  ].map((place) => ({ ...place, campus: "ucla", checked: "2026-11",
-    unknownDates: [...(place.unknownDates ?? []), ["2026-11-30", "2027-08-31"]] }));
+  ].map((place) => ({ ...place, campus: "ucla", checked: "2026-12",
+    specialHours: { ...place.specialHours, ...weeklyDuring("2026-12-06", "2026-12-12", uclaFinalsWeek[place.name]) },
+    unknownDates: [...(place.unknownDates ?? []), ...(uclaFinalsWeekUnconfirmed[place.name] ?? []),
+      ...([ackerman, kerckhoff].includes(place.location) ? [["2026-12-09", "2026-12-09"]] : []),
+      ["2026-11-30", "2026-12-05"], ["2026-12-13", "2027-08-31"]] }));
   // Michigan State food, from Eat at State's dining hours (eatatstate.msu.edu/dining-hall-hours, regular in-semester hours plus
   // Thanksgiving break hours) and key dates (eatatstate.msu.edu/special-hours), checked 2026-11-23. Dining plans end and
   // locations close at 3pm on Dec 18; winter break hours aren't posted, so from Dec 19 on every place says "Hours TBD".
