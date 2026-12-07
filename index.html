@@ -33,7 +33,7 @@
     --empty: #1b7237; --some: #8f5e0e; --packed: #a33a2b;
     --illini-navy: #13294b; --illini-orange: #e84a27; --none: #8a8a90;
     --empty-tint: #e6f5ea; --some-tint: #fdf1da; --packed-tint: #fbe6e2; --none-tint: #ffffff;
-    --library-tile: #13294b; --academic-tile: #c93c1c; --union-tile: #1d6fa5; --food-pin: #7a3fa0;
+    --library-tile: #13294b; --academic-tile: #c93c1c; --union-tile: #1d6fa5; --food-pin: #7a3fa0; --quiet: #2357a0; --quiet-tint: #e5eefa;
     --shadow: 0 1px 2px rgba(19, 41, 75, .06), 0 4px 12px rgba(19, 41, 75, .06);
   }
   @media (prefers-color-scheme: dark) {
@@ -43,7 +43,7 @@
       --empty: #5ad08a; --some: #e8bc55; --packed: #ff8c7c;
       --illini-navy: #0a1424; --illini-orange: #ff7a45; --none: #6e7c94;
       --empty-tint: #17382c; --some-tint: #3a3118; --packed-tint: #402320; --none-tint: #1a2a44;
-      --library-tile: #3a5f99; --academic-tile: #b8391a; --union-tile: #1d6fa5; --food-pin: #b583d6;
+      --library-tile: #3a5f99; --academic-tile: #b8391a; --union-tile: #1d6fa5; --food-pin: #b583d6; --quiet: #8ab8f0; --quiet-tint: #1c3352;
       --shadow: 0 1px 2px rgba(0, 0, 0, .4); }
   }
   :root[data-theme="dark"] { --bg: #0f1b30; --card: #1a2a44; --text: #f1f4fa; --muted: #a3b0c6;
@@ -52,7 +52,7 @@
       --empty: #5ad08a; --some: #e8bc55; --packed: #ff8c7c;
       --illini-navy: #0a1424; --illini-orange: #ff7a45; --none: #6e7c94;
       --empty-tint: #17382c; --some-tint: #3a3118; --packed-tint: #402320; --none-tint: #1a2a44;
-      --library-tile: #3a5f99; --academic-tile: #b8391a; --union-tile: #1d6fa5; --food-pin: #b583d6;
+      --library-tile: #3a5f99; --academic-tile: #b8391a; --union-tile: #1d6fa5; --food-pin: #b583d6; --quiet: #8ab8f0; --quiet-tint: #1c3352;
       --shadow: 0 1px 2px rgba(0, 0, 0, .4); }
   html[data-text="large"] { font-size: 112.5%; }
   * { box-sizing: border-box; }
@@ -83,7 +83,7 @@
   .spot.closed { opacity: .55; }
   /* Compact list: each card keeps its name, status, and busyness, and folds the extra lines away until it's opened. */
   html[data-density="compact"] .spot { min-height: 0; padding-top: 8px; padding-bottom: 8px; }
-  html[data-density="compact"] .spot:not(.expanded) :is(.food-line, .usual-line, .report-tags, .card-note, .special-tag:not(.hidden-tag)) { display: none; }
+  html[data-density="compact"] .spot:not(.expanded) :is(.food-line, .usual-line, .report-tags, .card-note, .special-tag:not(.hidden-tag, .quiet-zone-tag)) { display: none; }
   html[data-density="compact"] .icon-tile { width: 36px; height: 36px; }
   /* Star and Walk sit side by side at the top right, so a one-line card stays short. */
   html[data-density="compact"] a.walk-link { top: 2px; right: 46px; }
@@ -485,6 +485,8 @@
   .special-tag.usual-short-tag { border-color: var(--some); color: var(--some); }
   /* Hours TBD reads muted and italic everywhere, like the week table. */
   .special-tag.usual-hours-tag { border-style: dashed; color: var(--muted); font-style: italic; }
+  .special-tag.quiet-zone-tag { border-color: var(--quiet); color: var(--quiet); background: var(--quiet-tint); font-weight: 600; }
+  .hours-source.quiet-zone-line { color: var(--quiet); font-weight: 600; }
   .food-latest.food-tbd, .hours-source.tbd-from { color: var(--muted); font-style: italic; }
   .special-tag.today-tag { border-color: var(--empty); color: var(--empty); }
   button.study-day { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 2px; width: 100%; min-height: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
@@ -669,6 +671,7 @@
   <section class="tips whats-new" id="whats-new" aria-labelledby="whats-new-heading" hidden>
     <h2 id="whats-new-heading">What's new</h2>
     <ul>
+      <li>A blue Quiet zone tag marks spots with quiet-only floors or rooms, from the library's own rules, and Filters has Quiet zones. Please keep them quiet.</li>
       <li>The count at the top says how many spots have hours TBD, and a TBD spot shows its usual hours for that day.</li>
       <li>A spot warns when its hours are TBD from a coming day, and Food says how many places are missing because their hours are TBD.</li>
       <li>The heads-up names the spots that switch to special hours.</li>
@@ -1139,6 +1142,9 @@
   // Building locations as [latitude, longitude], from OpenStreetMap.
   // What a spot offers, from first-hand knowledge of each place. Missing means not known, not "doesn't have it".
   const offerLabels = { quiet: "Quiet", group: "Group rooms", outlets: "Outlets", food: "Food or coffee" };
+  // quietZones: the areas a library rates volume level 1, "talking is discouraged, phone calls outside", in the
+  // University Library's Study Spaces Directory (library.illinois.edu/libinfo/library-spaces/study-spaces-directory, checked 2026-12-07).
+  // Only spots whose own library posts a level get one; a missing list means not posted, not "loud".
   const SPRING_BREAK = ["2027-03-13", "2027-03-21"];
   // Summer 2027 hours aren't published yet, so dates after the spring semester say so.
   const unconfirmedFrom = (start) => during(start, "2027-08-22", HOURS_UNCONFIRMED);
@@ -1152,14 +1158,14 @@
         ...during("2026-12-19", "2026-12-19", [h(9), h(17)]), ...during("2026-12-20", "2026-12-20", null),
         ...during("2026-12-21", "2026-12-23", [h(8), h(17)]), ...winterClosure, ...during("2027-01-04", "2027-01-15", [h(8), h(17)], null),
         ...during("2027-01-14", "2027-01-14", [h(13), h(17)]), ...during("2027-01-16", "2027-01-17", null), ...during("2027-01-19", "2027-01-19", [h(8), h(24)]) },
-      keywords: "engineering", type: "library", name: "Grainger Engineering Library",
+      keywords: "engineering", type: "library", name: "Grainger Engineering Library", quietZones: ["2nd floor", "3rd floor"],
       areas: floors("Lower level", "1st floor", "2nd floor", "3rd floor", "4th floor"),
       hours: [[h(10), h(24)], [h(0), h(24)], [h(0), h(24)], [h(0), h(24)], [h(0), h(24)], [h(0), h(24)], [h(10), h(24)]] },
     { id: "main", location: [40.1046808, -88.22899], areas: floors("Basement", "1st floor", "2nd floor", "3rd floor", "4th floor", "5th floor"), offers: ["quiet", "group", "outlets"], specialHours: { ...during(...SPRING_BREAK, HOURS_UNCONFIRMED), ...unconfirmedFrom("2027-05-14"),
         ...nov([21, 22, 26, 27, 28], null), ...nov([23, 24, 25], [h(8.5), h(17)]),
         ...during("2026-12-18", "2026-12-23", [h(8.5), h(17)], null), ...winterClosure, ...during("2027-01-04", "2027-01-10", [h(8.5), h(17)], null),
         ...during("2027-01-11", "2027-01-18", HOURS_UNCONFIRMED) },
-      type: "library", name: "Main Library",
+      type: "library", name: "Main Library", quietZones: ["Room 123", "Room 225", "Shebik Family Reading Room"],
       hours: [[h(13), h(24)], [h(8.5), h(24)], [h(8.5), h(24)], [h(8.5), h(24)], [h(8.5), h(24)], [h(8.5), h(18)], [h(10), h(17)]] },
     { id: "funk", location: [40.1028373, -88.2251326], areas: floors("1st floor", "2nd floor", "3rd floor", "4th floor"), offers: ["quiet", "group", "outlets"], specialHours: { ...during(...SPRING_BREAK, HOURS_UNCONFIRMED), ...unconfirmedFrom("2027-05-14"),
         ...nov([21, 22, 26, 27, 28], null), ...nov([23, 24, 25], [h(8.5), h(17)]),
@@ -3756,6 +3762,8 @@
   const HAS_NOTES_FILTER = "has-notes";
   // Spots you rated 4 or 5 stars.
   const RATED_FILTER = "rated-4";
+  // Spots whose library posts quiet-only areas.
+  const QUIET_ZONE_FILTER = "quiet-zone";
   // Spots someone (you) reported quiet in the last hour.
   const QUIET_FILTER = "reported-quiet";
   const EVENING_START_HOUR = 20;
@@ -3993,10 +4001,23 @@
     return offerIds.every((offerId) => spot.offers?.includes(offerId));
   }
 
+  // "Quiet-only: 2nd floor and 3rd floor. ..." for a spot's panel, or "" when its library posts no quiet areas.
+  function quietZoneText(spot) {
+    return spot.quietZones?.length ? `Quiet-only: ${namesListText(spot.quietZones, spot.quietZones.length)}. Talking is discouraged, and calls go outside.` : "";
+  }
+
+  // Shown on the way to a spot with quiet areas, so the app sending people there doesn't make them loud.
+  function quietReminderText(spot) {
+    const zones = spot.quietZones ?? [];
+    if (!zones.length) return "";
+    return `${spot.name}'s ${namesListText(zones, zones.length)} ${zones.length === 1 ? "is" : "are"} quiet-only. Please keep ${zones.length === 1 ? "it" : "them"} that way.`;
+  }
+
   // Favorites come out separately, open or closed, so each spot appears once.
   function spotsToShow(spots, now, reports, query, categoryId = "all", favoriteIds = [], offerIds = [], notes = {}, ratings = {}) {
-    const spotOffers = offerIds.filter((offerId) => ![LATE_FOOD_FILTER, OPEN_LATE_FILTER, REPORTED_EMPTY_FILTER, OUTLETS_FREE_FILTER, HAS_NOTES_FILTER, RATED_FILTER, QUIET_FILTER].includes(offerId));
+    const spotOffers = offerIds.filter((offerId) => ![LATE_FOOD_FILTER, OPEN_LATE_FILTER, REPORTED_EMPTY_FILTER, OUTLETS_FREE_FILTER, HAS_NOTES_FILTER, RATED_FILTER, QUIET_FILTER, QUIET_ZONE_FILTER].includes(offerId));
     const needsQuiet = offerIds.includes(QUIET_FILTER);
+    const needsQuietZone = offerIds.includes(QUIET_ZONE_FILTER);
     const needsRating = offerIds.includes(RATED_FILTER);
     const needsNotes = offerIds.includes(HAS_NOTES_FILTER);
     const needsOutletsFree = offerIds.includes(OUTLETS_FREE_FILTER);
@@ -4008,7 +4029,7 @@
       && (!needsLateFood || nearestFood(spot, foodPlaces, now, true) !== null)
       && (!needsOpenLate || isOpenLateTonight(spot, now)) && (!needsReportedEmpty || isEmptyNow(spot, now, reports))
       && (!needsOutletsFree || recentReportTags(spot, now, reports).includes("outlets")) && (!needsNotes || Boolean(notes[spot.id]?.trim())) && (!needsRating || (ratings[spot.id] ?? 0) >= 4)
-      && (!needsQuiet || recentReportTags(spot, now, reports).includes("quiet")));
+      && (!needsQuiet || recentReportTags(spot, now, reports).includes("quiet")) && (!needsQuietZone || Boolean(spot.quietZones?.length)));
     const isClosed = (spot) => openStatus(spot, now).isOpen === false;
     const isFavorite = (spot) => favoriteIds.includes(spot.id);
     const others = matching.filter((spot) => !isFavorite(spot));
@@ -4042,8 +4063,8 @@
   }
 
   // A link that opens directions in a new tab, labeled for screen readers with where it goes.
-  function walkLink(name, location, className = "walk-link", mapsApp = "google") {
-    return `<a class="${className}" href="${walkingDirectionsUrl(location, mapsApp)}" target="_blank" rel="noopener"
+  function walkLink(name, location, className = "walk-link", mapsApp = "google", quietSpotId = "") {
+    return `<a class="${className}" href="${walkingDirectionsUrl(location, mapsApp)}" target="_blank" rel="noopener"${quietSpotId ? ` data-quiet-spot="${quietSpotId}"` : ""}
       aria-label="Walking directions to ${escapeHtml(name)}">${className === "walk-link" ? WALK_ICON : ""}<span>Walk</span></a>`;
   }
 
@@ -7856,7 +7877,7 @@
 
   // Each filter button says how many spots it would leave, so a filter that matches nothing is clear before tapping it.
   function renderOfferButtons() {
-    const labels = { ...offerLabels, [LATE_FOOD_FILTER]: "Late food nearby", [OPEN_LATE_FILTER]: `Open past ${formatTime(23 * 60)}`, [REPORTED_EMPTY_FILTER]: "Reported empty", [OUTLETS_FREE_FILTER]: "Outlets free now", [HAS_NOTES_FILTER]: "My notes", [RATED_FILTER]: "Rated 4+ by you", [QUIET_FILTER]: "Reported quiet" };
+    const labels = { ...offerLabels, [LATE_FOOD_FILTER]: "Late food nearby", [OPEN_LATE_FILTER]: `Open past ${formatTime(23 * 60)}`, [REPORTED_EMPTY_FILTER]: "Reported empty", [OUTLETS_FREE_FILTER]: "Outlets free now", [HAS_NOTES_FILTER]: "My notes", [RATED_FILTER]: "Rated 4+ by you", [QUIET_ZONE_FILTER]: "Quiet zones", [QUIET_FILTER]: "Reported quiet" };
     const counts = filterCounts(withoutHidden(currentSpots(), hiddenSpotIds, showHiddenSpots), displayTime(), visibleReports(),
       searchText, selectedCategoryId, selectedOfferIds, Object.keys(labels), spotNotes, spotRatings);
     document.getElementById("offer-choices").innerHTML = Object.entries(labels).map(([offerId, label]) =>
@@ -7961,6 +7982,7 @@
     const walkLine = fromMiles <= 2 ? `<p class="hours-source walk-from">${walkMinutes(fromMiles)} min walk from ${escapeHtml(fromSpot.name)}, your last spot.</p>` : "";
     const closure = nextUnusualClosure(spot, displayTime());
     const tbdFrom = hoursTbdFrom(spot, weekStart);
+    const quietZoneLine = quietZoneText(spot) ? `<p class="hours-source quiet-zone-line">${escapeHtml(quietZoneText(spot))}</p>` : "";
     const tbdFromLine = tbdFrom ? `<p class="hours-source tbd-from">Hours TBD from ${dayNames[tbdFrom.getDay()]}, ${monthNames[tbdFrom.getMonth()]} ${tbdFrom.getDate()}: not posted yet.</p>` : "";
     const closureLine = closure ? `<p class="hours-source">Next unusual closure: ${dayNames[closure.getDay()]}, ${monthNames[closure.getMonth()]} ${closure.getDate()}.</p>` : "";
     const stats = spotStats(spot.id, studyLog, reportHistory);
@@ -7981,7 +8003,7 @@
     const statsLine = stats.sessions || stats.reports ? `<p class="spot-stats">You: ${[
       stats.sessions ? `${stats.sessions} ${stats.sessions === 1 ? "session" : "sessions"} here (${formatDuration(stats.minutes)}${stats.sessions > 1 ? `, about ${formatDuration(Math.round(stats.minutes / stats.sessions))} each` : ""})` : "",
       stats.reports ? `${stats.reports} ${stats.reports === 1 ? "report" : "reports"}` : ""].filter(Boolean).join(", ")}.${lastVisit ? ` ${lastVisit}.` : ""}</p>` : "";
-    return `${insteadLine}${opensInLine}${leaveLine}${walkLine}${offerTags}${timeline}${weekLine}<dl class="week-hours" aria-label="${nextWeekSpotIds.has(spot.id) ? "Hours next week" : "Hours this week"}">${hours}</dl>${weekToggle}${tbdFromLine}${closureLine}${sourceLine}${closestLine}${closestOpenLine}${shareHours}<button class="clear-reports share-hours" data-action="spot-qr" data-spot="${spot.id}">Show a code for this spot</button>
+    return `${insteadLine}${opensInLine}${leaveLine}${walkLine}${offerTags}${quietZoneLine}${timeline}${weekLine}<dl class="week-hours" aria-label="${nextWeekSpotIds.has(spot.id) ? "Hours next week" : "Hours this week"}">${hours}</dl>${weekToggle}${tbdFromLine}${closureLine}${sourceLine}${closestLine}${closestOpenLine}${shareHours}<button class="clear-reports share-hours" data-action="spot-qr" data-spot="${spot.id}">Show a code for this spot</button>
       <div class="app-qr spot-qr" id="spot-qr-${spot.id}" hidden></div>${closeReminder}${ratingRow}${statsLine}${habitsLine}${sessionsHereHtml(spot)}
       <div class="notes"><label for="note-${spot.id}">My notes (only on this device)</label>
         <textarea id="note-${spot.id}" data-note-spot="${spot.id}" rows="2" maxlength="${NOTE_LIMIT}"
@@ -9279,6 +9301,7 @@
             ${tagsLine(spot, now)}
             ${spotMinutesThisWeek(spot.id, studyLog, new Date()) ? `<span class="studied-badge">You: ${formatDuration(spotMinutesThisWeek(spot.id, studyLog, new Date()))} here this week</span>` : ""}
             ${noteSnippet(spotNotes[spot.id]) ? `<span class="card-note"><span class="visually-hidden">Your note: </span>${highlightMatch(noteSnippet(spotNotes[spot.id]), searchText)}</span>` : ""}
+            ${spot.quietZones?.length ? `<span class="special-tag quiet-zone-tag" title="${escapeHtml(quietZoneText(spot))}">Quiet zone</span>` : ""}
             ${usualHoursText(spot, now) ? `<span class="special-tag usual-hours-tag">${usualHoursText(spot, now)}</span>` : ""}
             ${hasSpecialHours(spot, now) ? `<span class="special-tag">${specialHoursText(spot, now)}</span>` : tomorrowHoursText(spot, now) ? `<span class="special-tag tomorrow-tag">${tomorrowHoursText(spot, now)}</span>` : ""}
             ${hiddenSpotIds.includes(spot.id) ? `<span class="special-tag hidden-tag">Hidden</span>` : ""}
@@ -9293,7 +9316,7 @@
       // Open spots are tappable to report; closed ones are not, since nobody is there to report.
       const isFavorite = favoriteIds.includes(spot.id);
       card.innerHTML = `
-        ${walkLink(spot.name, spot.location, "walk-link", mapsApp)}
+        ${walkLink(spot.name, spot.location, "walk-link", mapsApp, spot.quietZones?.length ? spot.id : "")}
         <button class="favorite" data-spot="${spot.id}" data-action="toggle-favorite" aria-pressed="${isFavorite}"
           aria-label="${isFavorite ? "Remove" : "Add"} ${spot.name} ${isFavorite ? "from" : "to"} favorites">
           ${STAR_ICON}
@@ -10162,13 +10185,20 @@
   });
 
   // What's new shows once for people who have used the app before (they've seen How it works), until they dismiss it.
-  const WHATS_NEW_VERSION = "2026-12-07";
+  const WHATS_NEW_VERSION = "2026-12-07b";
   try {
     document.getElementById("whats-new").hidden = !(localStorage.getItem("seenTips") === "yes" && localStorage.getItem("seenWhatsNew") !== WHATS_NEW_VERSION);
   } catch { /* storage unavailable: skip it */ }
   document.getElementById("whats-new-done").addEventListener("click", () => {
     document.getElementById("whats-new").hidden = true;
     try { localStorage.setItem("seenWhatsNew", WHATS_NEW_VERSION); } catch { /* storage unavailable */ }
+  });
+
+  // Walking to a spot with quiet areas reminds people to keep them quiet, since the app may be why they're going.
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest("[data-quiet-spot]");
+    const quietSpot = link && allSpots.find((candidate) => candidate.id === link.dataset.quietSpot);
+    if (quietSpot) showToast(quietReminderText(quietSpot));
   });
 
   // Switches to the school closest to the viewer, using their location once.
