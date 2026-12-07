@@ -483,6 +483,9 @@
   .trend.busier { color: var(--packed); }
   .trend.emptier { color: var(--empty); }
   .special-tag.usual-short-tag { border-color: var(--some); color: var(--some); }
+  /* Hours TBD reads muted and italic everywhere, like the week table. */
+  .special-tag.usual-hours-tag { border-style: dashed; color: var(--muted); font-style: italic; }
+  .food-latest.food-tbd, .hours-source.tbd-from { color: var(--muted); font-style: italic; }
   .special-tag.today-tag { border-color: var(--empty); color: var(--empty); }
   button.study-day { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 2px; width: 100%; min-height: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
   .note-tags .area { font-size: .8rem; }
@@ -666,11 +669,11 @@
   <section class="tips whats-new" id="whats-new" aria-labelledby="whats-new-heading" hidden>
     <h2 id="whats-new-heading">What's new</h2>
     <ul>
-      <li>Adding an exam shows its weekday and countdown, catches duplicates, and works with Enter; logging time shows when the session started.</li>
-      <li>Empty now counts its spots and lists the nearest first once your location is known.</li>
-      <li>Settings lists of notes, ratings, and starred food show green and red open dots, with counts on each list; Show all again brings back hidden spots.</li>
-      <li>A search says how many matching spots are open.</li>
-      <li>Closed now names the next spot to open. Back to says when you were there, and recent schools and searches show their counts.</li>
+      <li>The count at the top says how many spots have hours TBD, and a TBD spot shows its usual hours for that day.</li>
+      <li>A spot warns when its hours are TBD from a coming day, and Food says how many places are missing because their hours are TBD.</li>
+      <li>The heads-up names the spots that switch to special hours.</li>
+      <li>When everything is closed for a break, the app still names the first spot to reopen, even weeks away.</li>
+      <li>A spot's hours source is one line, and when the closest spot is closed it also names the closest open one.</li>
     </ul>
     <button class="pick-spot" id="whats-new-done">Got it</button>
   </section>
@@ -807,6 +810,7 @@
     <p class="food-latest food-top" id="food-top" hidden></p>
     <p class="food-latest food-soon" id="food-walkable" hidden></p>
     <p class="food-latest food-top" id="food-starred-open" hidden></p>
+    <p class="food-latest food-tbd" id="food-tbd" hidden></p>
     <div id="food-list" role="status"></div>
     <button class="clear-reports" id="share-open-food" hidden>Share what's open</button>
     <p class="map-note" id="food-source"></p>
@@ -4364,10 +4368,22 @@
       const date = daysLater(now, daysAhead);
       const changing = spots.filter((spot) => hasSpecialHours(spot, date) && !hasSpecialHours(spot, now));
       if (changing.length) {
-        return { dateKey: dateKeyFor(date), label: `${dayNames[date.getDay()]} ${monthNames[date.getMonth()]} ${date.getDate()}`, count: changing.length };
+        return { dateKey: dateKeyFor(date), label: `${dayNames[date.getDay()]} ${monthNames[date.getMonth()]} ${date.getDate()}`,
+          count: changing.length, names: changing.map((spot) => spot.name) };
       }
     }
     return null;
+  }
+
+  // A few names for a sentence: "Grainger and Main", "Grainger, Main, and Funk", or "Grainger, Main, and 3 more".
+  function namesListText(names, shown = 3) {
+    if (names.length <= 2) return names.join(" and ");
+    if (names.length <= shown) return `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
+    return `${names.slice(0, shown - 1).join(", ")}, and ${names.length - shown + 1} more`;
+  }
+  // A status placed mid-sentence: only the first letter drops to lowercase, so "Jan" keeps its capital.
+  function lowerFirst(text) {
+    return text.charAt(0).toLowerCase() + text.slice(1);
   }
 
   // The spots to list: hidden ones drop out unless the viewer asked to see them.
@@ -4620,10 +4636,10 @@
     return Number.isInteger(minutes) && minutes >= SESSION_MIN_MINUTES && minutes <= SESSION_MAX_MINUTES ? minutes : null;
   }
 
-  // When a closed spot next opens within a week, or null if that isn't known.
-  function nextOpenTime(spot, now) {
+  // When a closed spot next opens within `days` (a week unless asked), or null if that isn't known.
+  function nextOpenTime(spot, now, days = 7) {
     const minutes = now.getHours() * 60 + now.getMinutes();
-    for (let daysAhead = 0; daysAhead <= 7; daysAhead++) {
+    for (let daysAhead = 0; daysAhead <= days; daysAhead++) {
       const date = daysLater(now, daysAhead);
       const hours = hoursOn(spot, date);
       if (hours === HOURS_UNCONFIRMED) return null;
@@ -4731,6 +4747,17 @@
     for (let daysAhead = 1; daysAhead <= days; daysAhead++) {
       const date = daysLater(now, daysAhead);
       if (hoursOn(spot, date) === null && spot.hours[date.getDay()] !== null) return date;
+    }
+    return null;
+  }
+
+  // The first day in the next `days` whose hours aren't posted yet, or null (also null when today's aren't either,
+  // since the card already says so).
+  function hoursTbdFrom(spot, now, days = 14) {
+    if (!spot.hours || hoursOn(spot, now) === HOURS_UNCONFIRMED) return null;
+    for (let daysAhead = 1; daysAhead <= days; daysAhead++) {
+      const date = daysLater(now, daysAhead);
+      if (hoursOn(spot, date) === HOURS_UNCONFIRMED) return date;
     }
     return null;
   }
@@ -5159,6 +5186,10 @@
   }
 
   // Open spots of each kind (unknown hours count as open), for the category buttons: { all, library, ... }.
+  // How many spots have hours TBD right now (not posted for today), for the header's "· 1 TBD".
+  function tbdCount(spots, now) {
+    return spots.filter((spot) => openStatus(spot, now).isOpen === null).length;
+  }
   function openCountsByCategory(spots, now) {
     const counts = { all: 0 };
     for (const spot of spots) {
@@ -5241,6 +5272,17 @@
     if (today[1] !== usual[1] && today[0] === usual[0]) return `Closes ${time(today[1])} today (usually ${time(usual[1])})`;
     if (today[0] !== usual[0] && today[1] === usual[1]) return `Opens ${time(today[0])} today (usually ${time(usual[0])})`;
     return `Today: ${range(today)} (usually ${range(usual)})`;
+  }
+
+  // On a day whose hours aren't posted, what the spot usually does that weekday: "Usually 7am–11pm on Tuesdays".
+  // "" on any other day, or when the spot has no weekly hours.
+  function usualHoursText(spot, now) {
+    if (!spot.hours || hoursOn(spot, now) !== HOURS_UNCONFIRMED) return "";
+    const usual = spot.hours[now.getDay()];
+    const weekday = `${fullDayNames[now.getDay()]}s`;
+    if (!usual) return `Usually closed on ${weekday}`;
+    const time = (minutes) => formatTime(minutes % 1440);
+    return usual[0] === 0 && usual[1] >= 1440 ? `Usually open 24 hours on ${weekday}` : `Usually ${time(usual[0])}–${time(usual[1])} on ${weekday}`;
   }
 
   // Your longest single study session, in minutes, or 0.
@@ -5393,12 +5435,22 @@
     });
   }
 
-  // When every spot is closed, the one that opens soonest, as { spot, time }, or null.
+  // When a time comes, for a sentence: "3pm" today, "tomorrow 8am", "Thu 8am" within the week, or "Jan 4, 8am" after.
+  function openingWhen(time, now) {
+    const clock = formatTime(time.getHours() * 60 + time.getMinutes());
+    const daysAhead = Math.round((new Date(time.getFullYear(), time.getMonth(), time.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+    if (daysAhead <= 0) return clock;
+    if (daysAhead === 1) return `tomorrow ${clock}`;
+    if (daysAhead < 7) return `${dayNames[time.getDay()]} ${clock}`;
+    return `${monthNames[time.getMonth()]} ${time.getDate()}, ${clock}`;
+  }
+  // When every spot is closed, the one that opens soonest, as { spot, time }, or null. It looks 45 days ahead, so a
+  // spot reopening after winter break is still named.
   function firstToOpen(spots, now) {
     let best = null;
     for (const spot of spots) {
       if (openStatus(spot, now).isOpen !== false) return null;
-      const time = nextOpenTime(spot, now);
+      const time = nextOpenTime(spot, now, 45);
       if (time && (!best || time < best.time)) best = { spot, time };
     }
     return best;
@@ -6207,6 +6259,10 @@
   function foodOpenCount(places, now, hiddenKeys = []) {
     return places.filter((place) => !hiddenKeys.includes(foodKeyFor(place)) && foodStatus(place, now).isOpen === true).length;
   }
+  // How many food places have hours TBD today, so the Open now list can say why they're missing.
+  function foodTbdCount(places, now, hiddenKeys = []) {
+    return places.filter((place) => !hiddenKeys.includes(foodKeyFor(place)) && foodStatus(place, now).isOpen === null).length;
+  }
   // Minutes studied in the last `days` days.
   function studyMinutesSince(log, now, days) {
     const since = now.getTime() - days * 86400000;
@@ -6349,11 +6405,11 @@
     const times = log.filter((entry) => entry.spotId === spotId).map((entry) => entry.endTime);
     return times.length ? new Date(Math.min(...times)) : null;
   }
-  // The closest other spot at the same school: { spot, miles }, or null.
-  function closestOtherSpot(spot, spots) {
+  // The closest other spot at the same school that passes `keep` (any spot unless asked): { spot, miles }, or null.
+  function closestOtherSpot(spot, spots, keep = () => true) {
     let best = null;
     for (const other of spots) {
-      if (other.id === spot.id || (other.campus ?? "uiuc") !== (spot.campus ?? "uiuc")) continue;
+      if (other.id === spot.id || (other.campus ?? "uiuc") !== (spot.campus ?? "uiuc") || !keep(other)) continue;
       const miles = distanceMiles(spot.location, other.location);
       if (!best || miles < best.miles) best = { spot: other, miles };
     }
@@ -7503,9 +7559,9 @@
     const change = upcomingHoursChange(currentSpots(), now);
     const first = firstToOpen(withoutHidden(currentSpots(), hiddenSpotIds), now);
     const firstLine = first ? `<p class="hours-notice first-open"><span><strong>Everything's closed.</strong> First to open: <button class="empty-now-spot" data-focus-spot="${first.spot.id}">${escapeHtml(first.spot.name)}</button>,
-      ${first.time.toDateString() === now.toDateString() ? "" : first.time.getDate() === daysLater(now, 1).getDate() ? "tomorrow " : `${dayNames[first.time.getDay()]} `}${formatTime(first.time.getHours() * 60 + first.time.getMinutes())}.</span></p>` : "";
+      ${openingWhen(first.time, now)}.</span></p>` : "";
     const notice = change && change.dateKey !== dismissedHoursNotice
-      ? `<p class="hours-notice"><span><strong>Heads up:</strong> ${change.count} ${change.count === 1 ? "spot switches" : "spots switch"} to special hours on ${change.label}. Tap a spot to see its week.</span>
+      ? `<p class="hours-notice"><span><strong>Heads up:</strong> ${escapeHtml(namesListText(change.names))} ${change.count === 1 ? "switches" : "switch"} to special hours on ${change.label}. Tap a spot to see its week.</span>
           <button class="notice-dismiss" data-action="dismiss-notice" data-date="${change.dateKey}" aria-label="Dismiss this notice">&times;</button></p>`
       : "";
     const nudgeHidden = readSetting("nudgeDismissed", "") === dateKeyFor(new Date());
@@ -7819,9 +7875,7 @@
   // " · next to open: Main Library, 7am" for the Closed now button, or "" when none is known.
   function nextOpeningText(closedSpots, now) {
     const first = firstToOpen(closedSpots, now);
-    if (!first) return "";
-    const day = dateKeyFor(first.time) === dateKeyFor(now) ? "" : dateKeyFor(first.time) === dateKeyFor(daysLater(now, 1)) ? "tomorrow " : `${dayNames[first.time.getDay()]} `;
-    return ` · next to open: ${escapeHtml(first.spot.name)}, ${day}${formatTime(first.time.getHours() * 60 + first.time.getMinutes())}`;
+    return first ? ` · next to open: ${escapeHtml(first.spot.name)}, ${openingWhen(first.time, now)}` : "";
   }
   function renderFavoritesSection(favoriteSpots, now) {
     if (favoriteSpots.length === 0) return;
@@ -7839,8 +7893,11 @@
     const closedCount = closedSpots.filter((spot) => spot.type === category.id).length;
     const section = document.createElement("section");
     section.className = "category-section";
+    // Spots with hours TBD are listed here but aren't counted as open, matching the header.
+    const openCount = sectionOpenSpots.filter((spot) => openStatus(spot, now).isOpen === true).length;
+    const tbd = sectionOpenSpots.length - openCount;
     section.innerHTML = `<h2 class="category-heading">${categoryLabels(category, selectedCampus).heading}
-      <span>${sectionOpenSpots.length} of ${sectionOpenSpots.length + closedCount} open${emptyHeading(sectionOpenSpots, now)}</span></h2>`;
+      <span>${openCount} of ${sectionOpenSpots.length + closedCount} open${tbd ? ` · ${tbd} TBD` : ""}${emptyHeading(sectionOpenSpots, now)}</span></h2>`;
     for (const spot of sectionOpenSpots) section.appendChild(spotCard(spot, now));
     document.getElementById("spot-list").appendChild(section);
   }
@@ -7859,10 +7916,11 @@
     const source = hoursSourceFor(spot);
     const checked = hoursCheckedText(spot.campus ?? "uiuc");
     const age = hoursAgeDays(spot.campus ?? "uiuc", Date.now());
-    const staleLine = age > 30 ? `<p class="stale-hours">These hours were checked ${age} days ago and may have changed. Check the official page.</p>` : "";
-    const sourceLine = source ? `<p class="hours-source">Hours from the official page:
-      <a href="${source}" target="_blank" rel="noopener">${new URL(source).hostname.replace(/^www\./, "")}</a>${checked ? `, ${checked}` : ""}. Check it before a long trip.</p>`
-      : checked ? `<p class="hours-source">Hours ${checked}. Check before a long trip.</p>` : "";
+    // One line for where the hours come from and how fresh they are; red once the check is over 30 days old.
+    const isStale = age > 30;
+    const sourceLink = source ? ` from <a href="${source}" target="_blank" rel="noopener">${new URL(source).hostname.replace(/^www\./, "")}</a>` : "";
+    const sourceLine = source || checked ? `<p class="${isStale ? "stale-hours" : "hours-source"}">Hours${sourceLink}${checked ? `, ${checked}` : ""}${isStale
+      ? ` (${age} days ago), so they may have changed. Check before you go.` : ". Check before a long trip."}</p>` : "";
     const shareHours = `<button class="clear-reports share-hours" data-action="share-hours" data-spot="${spot.id}">Share these hours</button>
       <button class="clear-reports share-hours" data-action="plan-spot" data-spot="${spot.id}">Make it today's plan</button>`;
     // The week at a glance: hours open, closed days, and late nights (past midnight).
@@ -7872,11 +7930,16 @@
     const instead = openStatus(spot, nowAtSpot).isOpen === false
       ? tryNearbyInstead(spot, spotsOnCampus(withoutHidden(allSpots, hiddenSpotIds), spot.campus ?? "uiuc"), nowAtSpot, visibleReports()) : null;
     const insteadLine = instead ? `<p class="instead-line">Open nearby instead: <button class="empty-now-spot" data-action="focus-spot" data-spot="${instead.spot.id}">${escapeHtml(instead.spot.name)}</button>,
-      ${describeDistance(instead.miles)}, ${openStatus(instead.spot, nowAtSpot).text.toLowerCase()}.</p>` : "";
+      ${describeDistance(instead.miles)}, ${lowerFirst(openStatus(instead.spot, nowAtSpot).text)}.</p>` : "";
     // When it's open, the closest other spot, for when this one turns out full.
     const closest = instead ? null : closestOtherSpot(spot, withoutHidden(allSpots, hiddenSpotIds));
     const closestLine = closest && closest.miles <= 1 ? `<p class="hours-source closest-other">Closest other spot: <button class="empty-now-spot" data-action="focus-spot" data-spot="${closest.spot.id}">${escapeHtml(closest.spot.name)}</button>,
-      ${walkMinutes(closest.miles)} min walk, ${openStatus(closest.spot, nowAtSpot).text.toLowerCase()}.</p>` : "";
+      ${walkMinutes(closest.miles)} min walk, ${lowerFirst(openStatus(closest.spot, nowAtSpot).text)}.</p>` : "";
+    // If that one is closed, the closest that's open, so there's somewhere to go when this one is full.
+    const closestOpen = closest && closest.miles <= 1 && openStatus(closest.spot, nowAtSpot).isOpen !== true
+      ? closestOtherSpot(spot, withoutHidden(allSpots, hiddenSpotIds), (other) => openStatus(other, nowAtSpot).isOpen === true) : null;
+    const closestOpenLine = closestOpen && closestOpen.miles <= 1 ? `<p class="hours-source closest-other closest-open">Closest open: <button class="empty-now-spot" data-action="focus-spot" data-spot="${closestOpen.spot.id}">${escapeHtml(closestOpen.spot.name)}</button>,
+      ${walkMinutes(closestOpen.miles)} min walk, ${lowerFirst(openStatus(closestOpen.spot, nowAtSpot).text)}.</p>` : "";
     const opensIn = openStatus(spot, nowAtSpot).isOpen === false ? opensInText(spot, nowAtSpot) : "";
     const opensInLine = opensIn ? `<p class="hours-source opens-in">${opensIn}</p>` : "";
     // Your habits here, from your own sessions and reports.
@@ -7897,6 +7960,8 @@
     const fromMiles = fromSpot ? distanceMiles(fromSpot.location, spot.location) : Infinity;
     const walkLine = fromMiles <= 2 ? `<p class="hours-source walk-from">${walkMinutes(fromMiles)} min walk from ${escapeHtml(fromSpot.name)}, your last spot.</p>` : "";
     const closure = nextUnusualClosure(spot, displayTime());
+    const tbdFrom = hoursTbdFrom(spot, weekStart);
+    const tbdFromLine = tbdFrom ? `<p class="hours-source tbd-from">Hours TBD from ${dayNames[tbdFrom.getDay()]}, ${monthNames[tbdFrom.getMonth()]} ${tbdFrom.getDate()}: not posted yet.</p>` : "";
     const closureLine = closure ? `<p class="hours-source">Next unusual closure: ${dayNames[closure.getDay()]}, ${monthNames[closure.getMonth()]} ${closure.getDate()}.</p>` : "";
     const stats = spotStats(spot.id, studyLog, reportHistory);
     const stay = usualMinutes ?? 60;
@@ -7916,7 +7981,7 @@
     const statsLine = stats.sessions || stats.reports ? `<p class="spot-stats">You: ${[
       stats.sessions ? `${stats.sessions} ${stats.sessions === 1 ? "session" : "sessions"} here (${formatDuration(stats.minutes)}${stats.sessions > 1 ? `, about ${formatDuration(Math.round(stats.minutes / stats.sessions))} each` : ""})` : "",
       stats.reports ? `${stats.reports} ${stats.reports === 1 ? "report" : "reports"}` : ""].filter(Boolean).join(", ")}.${lastVisit ? ` ${lastVisit}.` : ""}</p>` : "";
-    return `${insteadLine}${opensInLine}${leaveLine}${walkLine}${offerTags}${timeline}${weekLine}<dl class="week-hours" aria-label="${nextWeekSpotIds.has(spot.id) ? "Hours next week" : "Hours this week"}">${hours}</dl>${weekToggle}${closureLine}${staleLine}${sourceLine}${closestLine}${shareHours}<button class="clear-reports share-hours" data-action="spot-qr" data-spot="${spot.id}">Show a code for this spot</button>
+    return `${insteadLine}${opensInLine}${leaveLine}${walkLine}${offerTags}${timeline}${weekLine}<dl class="week-hours" aria-label="${nextWeekSpotIds.has(spot.id) ? "Hours next week" : "Hours this week"}">${hours}</dl>${weekToggle}${tbdFromLine}${closureLine}${sourceLine}${closestLine}${closestOpenLine}${shareHours}<button class="clear-reports share-hours" data-action="spot-qr" data-spot="${spot.id}">Show a code for this spot</button>
       <div class="app-qr spot-qr" id="spot-qr-${spot.id}" hidden></div>${closeReminder}${ratingRow}${statsLine}${habitsLine}${sessionsHereHtml(spot)}
       <div class="notes"><label for="note-${spot.id}">My notes (only on this device)</label>
         <textarea id="note-${spot.id}" data-note-spot="${spot.id}" rows="2" maxlength="${NOTE_LIMIT}"
@@ -9085,9 +9150,11 @@
     renderStudyTime();
     renderFoodButton(now);
     const openCount = currentSpots().filter((spot) => openStatus(spot, now).isOpen).length;
-    document.getElementById("open-count").textContent = `${openCount} of ${currentSpots().length} open`;
+    // Spots with hours TBD are listed but not counted as open, so the header says how many there are.
+    const tbd = tbdCount(currentSpots(), now);
+    document.getElementById("open-count").textContent = `${openCount} of ${currentSpots().length} open${tbd ? ` · ${tbd} TBD` : ""}`;
     const closingSoon = closingSoonCount(currentSpots(), now);
-    document.getElementById("open-count").setAttribute("aria-label", `${openCount} of ${currentSpots().length} open${closingSoon ? `, ${closingSoon} closing within the hour` : ""}. Go to the list`);
+    document.getElementById("open-count").setAttribute("aria-label", `${openCount} of ${currentSpots().length} open${tbd ? `, ${tbd} with hours TBD` : ""}${closingSoon ? `, ${closingSoon} closing within the hour` : ""}. Go to the list`);
     document.getElementById("open-count").title = closingSoon ? `${closingSoon} closing within the hour` : "";
     // First-time visitors see what the app is for; returning ones get a greeting for the time of day.
     if (readSetting("seenTips", null) === "yes" && !viewTime) document.getElementById("tagline").textContent = greetingText(campusNow());
@@ -9212,6 +9279,7 @@
             ${tagsLine(spot, now)}
             ${spotMinutesThisWeek(spot.id, studyLog, new Date()) ? `<span class="studied-badge">You: ${formatDuration(spotMinutesThisWeek(spot.id, studyLog, new Date()))} here this week</span>` : ""}
             ${noteSnippet(spotNotes[spot.id]) ? `<span class="card-note"><span class="visually-hidden">Your note: </span>${highlightMatch(noteSnippet(spotNotes[spot.id]), searchText)}</span>` : ""}
+            ${usualHoursText(spot, now) ? `<span class="special-tag usual-hours-tag">${usualHoursText(spot, now)}</span>` : ""}
             ${hasSpecialHours(spot, now) ? `<span class="special-tag">${specialHoursText(spot, now)}</span>` : tomorrowHoursText(spot, now) ? `<span class="special-tag tomorrow-tag">${tomorrowHoursText(spot, now)}</span>` : ""}
             ${hiddenSpotIds.includes(spot.id) ? `<span class="special-tag hidden-tag">Hidden</span>` : ""}
             ${lastKnownLocation && spot.location === lastKnownLocation ? `<span class="special-tag here-tag">You're here</span>` : ""}
@@ -9796,6 +9864,11 @@
     const walkLine = document.getElementById("food-walkable");
     walkLine.hidden = !walkable || foodMode !== "open";
     walkLine.textContent = walkable ? `${walkable} open ${walkable === 1 ? "place is" : "places are"} within a 5-minute walk of ${fromSpot ? fromSpot.name : "you"}.` : "";
+    // Places with hours TBD today drop out of Open now and Late night, so say how many, rather than leave them missing.
+    const tbdFood = foodTbdCount(foodOnCampus(foodPlaces, selectedCampus), now, hiddenFoodKeys);
+    const tbdLine = document.getElementById("food-tbd");
+    tbdLine.hidden = !tbdFood || foodMode === "dining";
+    tbdLine.textContent = tbdFood ? `${tbdFood} ${tbdFood === 1 ? "place isn't" : "places aren't"} listed because ${tbdFood === 1 ? "its" : "their"} hours are TBD today.` : "";
     const sortedFood = foodSortLatest ? sortByFoodOpenLatest(shownFood, now) : shownFood;
     // Top rated first puts your ratings ahead of stars; otherwise starred places lead as before.
     const results = foodSortRated ? sortFoodByRating(sortedFood, foodRatings) : favoriteFoodFirst(sortedFood, foodFavoriteKeys);
@@ -10089,7 +10162,7 @@
   });
 
   // What's new shows once for people who have used the app before (they've seen How it works), until they dismiss it.
-  const WHATS_NEW_VERSION = "2026-12-02i";
+  const WHATS_NEW_VERSION = "2026-12-07";
   try {
     document.getElementById("whats-new").hidden = !(localStorage.getItem("seenTips") === "yes" && localStorage.getItem("seenWhatsNew") !== WHATS_NEW_VERSION);
   } catch { /* storage unavailable: skip it */ }
