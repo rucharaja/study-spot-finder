@@ -671,7 +671,7 @@
   <section class="tips whats-new" id="whats-new" aria-labelledby="whats-new-heading" hidden>
     <h2 id="whats-new-heading">What's new</h2>
     <ul>
-      <li>A blue Quiet zone tag marks spots with quiet-only floors or rooms, from the library's own rules, and Filters has Quiet zones. Please keep them quiet.</li>
+      <li>A blue Quiet zone tag marks spots with quiet-only floors or rooms at UIUC and 13 other Big Ten schools, from each library's own rules, and Filters has Quiet zones. Please keep them quiet.</li>
       <li>The count at the top says how many spots have hours TBD, and a TBD spot shows its usual hours for that day.</li>
       <li>A spot warns when its hours are TBD from a coming day, and Food says how many places are missing because their hours are TBD.</li>
       <li>The heads-up names the spots that switch to special hours.</li>
@@ -1144,7 +1144,12 @@
   const offerLabels = { quiet: "Quiet", group: "Group rooms", outlets: "Outlets", food: "Food or coffee" };
   // quietZones: the areas a library rates volume level 1, "talking is discouraged, phone calls outside", in the
   // University Library's Study Spaces Directory (library.illinois.edu/libinfo/library-spaces/study-spaces-directory, checked 2026-12-07).
-  // Only spots whose own library posts a level get one; a missing list means not posted, not "loud".
+  // Other schools: areas each library's own site designates quiet or silent, checked 2026-12-07: libraries.indiana.edu/quiet-policy,
+  // library.wisc.edu (Memorial and College study places), libraries.psu.edu/services/rooms-spaces, lib.umn.edu/spaces, lib.uiowa.edu/about/studyspaces,
+  // libraries.unl.edu/places-study, umd.libanswers.com (faq 66262, 66351), library.northwestern.edu rooms and spaces, library.uoregon.edu (Knight Open Quiet Areas),
+  // libraries.usc.edu room pages, lib.uw.edu/suzzallo/study, and lib.msu.edu/accessibility/sensory. Michigan's page says its quiet spaces aren't official,
+  // and Ohio State, Rutgers, UCLA, and Purdue post none, so they have no quiet zones. Odegaard's quiet floor is closed until summer 2027.
+  // Only spots whose own library posts a rule get one; a missing list means not posted, not "loud".
   const SPRING_BREAK = ["2027-03-13", "2027-03-21"];
   // Summer 2027 hours aren't published yet, so dates after the spring semester say so.
   const unconfirmedFrom = (start) => during(start, "2027-08-22", HOURS_UNCONFIRMED);
@@ -1297,7 +1302,7 @@
   // and posted through May 7, 2027, including Thanksgiving, finals, winter break, and spring break. The IMU says only that it
   // is open 6am to midnight and that break hours vary (imu.indiana.edu/about), so its break dates say "Hours TBD".
   const iuSpots = [
-    { id: "wells", campus: "iu", type: "library", name: "Herman B Wells Library", offers: [], location: [39.17105, -86.51685],
+    { id: "wells", campus: "iu", type: "library", name: "Herman B Wells Library", quietZones: ["East Tower Reference Reading Room", "East Tower floors 2 and 4–11", "West Tower floors 2 and 3"], offers: [], location: [39.17105, -86.51685],
       keywords: "wells main library iu",
       hours: [[h(11), h(24)], [h(8), h(24)], [h(8), h(24)], [h(8), h(24)], [h(8), h(22)], [h(8), h(20)], [h(10), h(20)]],
       specialHours: { ...during("2026-11-21", "2026-11-22", [h(13), h(17)]), ...during("2026-11-23", "2026-11-25", [h(9), h(17)]),
@@ -1409,14 +1414,14 @@
   // College Library needs a UW ID from midnight to 7am, and Memorial Library needs one to enter at all.
   const wiscLater = (start) => during(start, "2027-08-31", HOURS_UNCONFIRMED);
   const wiscSpots = [
-    { id: "uw-college", campus: "wisc", type: "library", name: "College Library (Helen C. White Hall)", offers: [], location: [43.07665, -89.401],
+    { id: "uw-college", campus: "wisc", type: "library", name: "College Library (Helen C. White Hall)", quietZones: ["Room 2191", "Room 3191 (its south half is silent)"], offers: [], location: [43.07665, -89.401],
       keywords: "college library helen c white uw wisconsin",
       hours: [[h(11), h(24)], [h(0), h(24)], [h(0), h(24)], [h(0), h(24)], [h(0), h(24)], [h(0), h(21)], [h(11), h(21)]],
       specialHours: { ...during("2026-11-25", "2026-11-25", [h(0), h(18)]), ...during("2026-11-26", "2026-11-26", null),
         ...during("2026-11-27", "2026-11-28", [h(11), h(18)]), ...during("2026-12-11", "2026-12-13", [h(0), h(24)]),
         ...during("2026-12-17", "2026-12-17", [h(0), h(22)]), ...during("2026-12-18", "2026-12-18", [h(8), h(18)]),
         ...wiscLater("2026-12-19") } },
-    { id: "uw-memorial", campus: "wisc", type: "library", name: "Memorial Library", offers: [], location: [43.07535, -89.39798],
+    { id: "uw-memorial", campus: "wisc", type: "library", name: "Memorial Library", quietZones: ["Rooms 112, 116, 212, 412, and 424", "silent Room 124", "the 4th floor West Corridor"], offers: [], location: [43.07535, -89.39798],
       keywords: "memorial library uw wisconsin",
       hours: [[h(12), h(23)], [h(8.5), h(23)], [h(8.5), h(23)], [h(8.5), h(23)], [h(8.5), h(23)], [h(8.5), h(21)], [h(12), h(21)]],
       specialHours: { ...during("2026-11-25", "2026-11-25", [h(8.5), h(18)]), ...during("2026-11-26", "2026-11-28", null),
@@ -1478,13 +1483,13 @@
     ...during("2027-03-08", "2027-03-12", springBreakHours, null), ...during("2027-03-13", "2027-03-14", null),
     ...during("2027-05-09", "2027-08-31", HOURS_UNCONFIRMED) });
   const psuSpots = [
-    { id: "psu-pattee", campus: "psu", type: "library", name: "Pattee and Paterno Library", offers: [], location: [40.79813, -77.86577],
+    { id: "psu-pattee", campus: "psu", type: "library", name: "Pattee and Paterno Library", quietZones: ["Paterno floors 2–5", "Pattee's basement and floors 2–3"], offers: [], location: [40.79813, -77.86577],
       keywords: "pattee paterno main library knowledge commons penn state psu",
       hours: [[h(11), h(24)], [h(7.75), h(24)], [h(7.75), h(24)], [h(7.75), h(24)], [h(7.75), h(24)], [h(7.75), h(19)], [h(11), h(19)]],
       specialHours: { ...psuBreaks([h(9), h(17)], [h(7.75), h(17)]), ...during("2026-11-20", "2026-11-20", [h(7.75), h(17)]),
         ...during("2026-11-21", "2026-11-21", null), ...during("2026-11-23", "2026-11-24", [h(9), h(17)]),
         ...during("2026-12-18", "2026-12-18", [h(7.75), h(17)]) } },
-    { id: "psu-engineering", campus: "psu", type: "library", name: "Engineering Library (Hammond)", offers: [], location: [40.79365, -77.86312],
+    { id: "psu-engineering", campus: "psu", type: "library", name: "Engineering Library (Hammond)", quietZones: ["Quiet Study Room 204 ECORE"], offers: [], location: [40.79365, -77.86312],
       keywords: "engineering library hammond penn state psu",
       hours: [[h(13), h(17)], [h(9), h(21)], [h(9), h(21)], [h(9), h(21)], [h(9), h(21)], [h(9), h(17)], null],
       specialHours: psuBreaks([h(10), h(14)], [h(13), h(17)]) },
@@ -1522,7 +1527,7 @@
         ...during("2027-05-01", "2027-05-11", [h(0), h(24)]), ...during("2027-05-12", "2027-05-12", [h(0), h(20)]),
         ...weeklyDuring("2027-05-13", "2027-07-14", umnSummerWeek), ...during("2027-06-18", "2027-06-19", null),
         ...during("2027-07-04", "2027-07-05", null), ...during("2027-07-15", "2027-08-31", HOURS_UNCONFIRMED) } },
-    { id: "umn-wilson", campus: "umn", type: "library", name: "Wilson Library (West Bank)", offers: [], location: [44.97082, -93.24359],
+    { id: "umn-wilson", campus: "umn", type: "library", name: "Wilson Library (West Bank)", quietZones: ["3rd floor", "4th floor"], offers: [], location: [44.97082, -93.24359],
       keywords: "wilson library west bank umn minnesota gophers",
       hours: [[h(12), h(22)], [h(8), h(22)], [h(8), h(22)], [h(8), h(22)], [h(8), h(22)], [h(8), h(18)], [h(12), h(18)]],
       specialHours: { ...during("2026-11-25", "2026-11-25", [h(8), h(18)]), ...during("2026-11-26", "2026-11-27", null),
@@ -1555,7 +1560,7 @@
   const hardinBreakWeek = [[h(12), h(16)], [h(7.5), h(17)], [h(7.5), h(17)], [h(7.5), h(17)], [h(7.5), h(17)], [h(7.5), h(17)], [h(10), h(14)]];
   const engineeringBreakWeek = [null, [h(8.5), h(17)], [h(8.5), h(17)], [h(8.5), h(17)], [h(8.5), h(17)], [h(8.5), h(17)], null];
   const iowaSpots = [
-    { id: "iowa-main", campus: "iowa", type: "library", name: "Main Library", offers: [], location: [41.65982, -91.53848],
+    { id: "iowa-main", campus: "iowa", type: "library", name: "Main Library", quietZones: ["the east side of the 3rd floor", "the 4th and 5th floor stacks"], offers: [], location: [41.65982, -91.53848],
       keywords: "main library learning commons uiowa iowa hawkeyes",
       hours: [[h(11), h(25)], [h(7.5), h(25)], [h(7.5), h(25)], [h(7.5), h(25)], [h(7.5), h(25)], [h(7.5), h(22)], [h(10), h(22)]],
       specialHours: { ...during("2026-11-21", "2026-11-22", [h(13), h(17)]), ...during("2026-11-23", "2026-11-25", [h(7.5), h(18)]),
@@ -1608,10 +1613,10 @@
     ...during("2027-03-14", "2027-03-20", [h(7.5), h(20)]), ...during("2027-05-07", "2027-05-07", [h(7.5), h(17)]),
     ...during("2027-05-08", "2027-05-09", null), ...during("2027-05-10", "2027-08-31", HOURS_UNCONFIRMED) };
   const unlSpots = [
-    { id: "unl-love", campus: "unl", type: "library", name: "Love Library", offers: [], location: [40.81823, -96.70259],
+    { id: "unl-love", campus: "unl", type: "library", name: "Love Library", quietZones: ["Quiet Reading Room 218", "the Mezzanine", "the Love South stacks"], offers: [], location: [40.81823, -96.70259],
       keywords: "love library don love memorial city campus unl nebraska huskers",
       hours: unlLibraryWeek, specialHours: unlLibraryBreaks },
-    { id: "unl-adele", campus: "unl", type: "library", name: "Adele Hall Learning Commons", offers: [], location: [40.81857, -96.70259],
+    { id: "unl-adele", campus: "unl", type: "library", name: "Adele Hall Learning Commons", quietZones: ["the Quiet Reading Room (southwest corner)", "Rooms 123, 125, and 127"], offers: [], location: [40.81857, -96.70259],
       keywords: "adele hall learning commons love north dunkin city campus unl nebraska huskers",
       hours: unlLibraryWeek,
       specialHours: { ...unlLibraryBreaks, ...during("2026-12-13", "2026-12-17", [h(7.5), h(26)]),
@@ -1630,7 +1635,7 @@
   const mckeldinEarlySpringWeek = [[h(11), h(23)], [h(8), h(23)], [h(8), h(23)], [h(8), h(23)], [h(8), h(23)], [h(8), h(20)], [h(11), h(20)]];
   const mckeldinSummerWeek = [[h(14), h(20)], [h(8), h(20)], [h(8), h(20)], [h(8), h(20)], [h(8), h(20)], [h(8), h(18)], [h(11), h(18)]];
   const umdSpots = [
-    { id: "umd-mckeldin", campus: "umd", type: "library", name: "McKeldin Library", offers: [], location: [38.98595, -76.94511],
+    { id: "umd-mckeldin", campus: "umd", type: "library", name: "McKeldin Library", quietZones: ["floors 5–7", "the 1st floor Quiet Study Room"], offers: [], location: [38.98595, -76.94511],
       keywords: "mckeldin library terrapin learning commons tlc mall umd maryland terps",
       hours: [[h(11), h(24)], [h(0), h(24)], [h(0), h(24)], [h(0), h(24)], [h(0), h(24)], [h(0), h(20)], [h(11), h(20)]],
       specialHours: { ...during("2026-11-22", "2026-11-22", [h(11), h(23)]), ...during("2026-11-23", "2026-11-23", [h(8), h(23)]),
@@ -1657,7 +1662,7 @@
         ...during("2027-01-18", "2027-01-18", null), ...during("2027-03-15", "2027-03-19", null),
         ...during("2027-05-31", "2027-05-31", null), ...during("2027-06-18", "2027-06-18", null),
         ...during("2027-07-05", "2027-07-05", null), ...during("2027-08-22", "2027-08-31", HOURS_UNCONFIRMED) } },
-    { id: "umd-stem", campus: "umd", type: "library", name: "STEM Library", offers: [], location: [38.98894, -76.93934],
+    { id: "umd-stem", campus: "umd", type: "library", name: "STEM Library", quietZones: ["the quiet study area (straight in, then left)"], offers: [], location: [38.98894, -76.93934],
       keywords: "stem library engineering physical sciences epsl umd maryland terps",
       hours: [null, [h(8), h(21)], [h(8), h(21)], [h(8), h(21)], [h(8), h(21)], [h(8), h(17)], null],
       specialHours: { ...during("2026-11-24", "2026-11-24", [h(8), h(17)]), ...during("2026-11-25", "2026-11-27", null),
@@ -1694,14 +1699,14 @@
     ...during("2027-06-21", "2027-08-31", HOURS_UNCONFIRMED) };
   const nuLibraryWeek = [[h(10), h(24)], [h(8), h(24)], [h(8), h(24)], [h(8), h(24)], [h(8), h(24)], [h(8), h(22)], [h(10), h(22)]];
   const nuSpots = [
-    { id: "nu-main", campus: "nu", type: "library", name: "University Library", offers: [], location: [42.05299, -87.67342],
+    { id: "nu-main", campus: "nu", type: "library", name: "University Library", quietZones: ["the Periodicals and Newspapers Reading Room", "the 3rd and 4th floor towers", "5 South"], offers: [], location: [42.05299, -87.67342],
       keywords: "university library main core information commons northwestern nu wildcats",
       hours: nuLibraryWeek,
       specialHours: { ...nuLibraryBreaks, ...during("2026-11-30", "2026-12-10", [h(0), h(24)]) } },
-    { id: "nu-deering", campus: "nu", type: "library", name: "Deering Library", offers: [], location: [42.05319, -87.67528],
+    { id: "nu-deering", campus: "nu", type: "library", name: "Deering Library", quietZones: ["the Martin Reading Room"], offers: [], location: [42.05319, -87.67528],
       keywords: "deering library reading room northwestern nu wildcats",
       hours: nuLibraryWeek, specialHours: nuLibraryBreaks },
-    { id: "nu-mudd", campus: "nu", type: "library", name: "Mudd Library", offers: [], location: [42.05826, -87.67435],
+    { id: "nu-mudd", campus: "nu", type: "library", name: "Mudd Library", quietZones: ["the 2nd floor North Study Lounge"], offers: [], location: [42.05826, -87.67435],
       keywords: "seeley g mudd science engineering library tech northwestern nu wildcats",
       hours: sameEveryDay(0, 24),
       specialHours: { ...during("2026-11-25", "2026-11-25", [h(0), h(18)]), ...during("2026-11-26", "2026-11-27", null),
@@ -1720,7 +1725,7 @@
   // for current UO students; the public must leave by 9pm. Times are Eugene's own (Pacific), like UCLA.
   const uoSummerWeek = [null, [h(8), h(17)], [h(8), h(17)], [h(8), h(17)], [h(8), h(17)], [h(8), h(17)], null];
   const uoSpots = [
-    { id: "uo-knight", campus: "uo", type: "library", name: "Knight Library", offers: [], location: [44.04310, -123.07778],
+    { id: "uo-knight", campus: "uo", type: "library", name: "Knight Library", quietZones: ["the South Reading Room (2nd floor)", "3rd floor", "4th floor"], offers: [], location: [44.04310, -123.07778],
       keywords: "knight library uo oregon ducks",
       hours: [[h(11), h(24)], [h(7.5), h(24)], [h(7.5), h(24)], [h(7.5), h(24)], [h(7.5), h(24)], [h(7.5), h(18)], [h(11), h(18)]],
       specialHours: { ...during("2026-11-25", "2026-11-25", [h(7.5), h(17)]), ...during("2026-11-26", "2026-11-27", null),
@@ -1783,7 +1788,7 @@
         ...during("2027-05-08", "2027-05-09", [h(0), h(24)]), ...during("2027-05-12", "2027-05-12", [h(0), h(20)]),
         ...during("2027-05-13", "2027-05-15", [h(9), h(17)]), ...during("2027-05-16", "2027-05-16", [h(12), h(20)]),
         ...during("2027-05-17", "2027-08-31", HOURS_UNCONFIRMED) } },
-    { id: "usc-doheny", campus: "usc", type: "library", name: "Doheny Memorial Library", offers: [], location: [34.02016, -118.28374],
+    { id: "usc-doheny", campus: "usc", type: "library", name: "Doheny Memorial Library", quietZones: ["the Los Angeles Times Reference Room", "the Hall of Honor"], offers: [], location: [34.02016, -118.28374],
       keywords: "doheny memorial library usc trojans",
       hours: [[h(12), h(20)], [h(9), h(20)], [h(9), h(20)], [h(9), h(20)], [h(9), h(20)], [h(9), h(17)], null],
       specialHours: { ...during("2026-11-25", "2026-11-25", [h(9), h(17)]), ...during("2026-11-26", "2026-11-27", null),
@@ -1796,7 +1801,7 @@
         ...during("2027-05-08", "2027-05-08", [h(9), h(17)]), ...during("2027-05-10", "2027-05-11", [h(9), h(22)]),
         ...during("2027-05-12", "2027-05-13", [h(9), h(17)]), ...during("2027-05-16", "2027-05-16", null),
         ...during("2027-05-17", "2027-08-31", HOURS_UNCONFIRMED) } },
-    { id: "usc-sel", campus: "usc", type: "library", name: "Science & Engineering Library", offers: [], location: [34.01958, -118.28876],
+    { id: "usc-sel", campus: "usc", type: "library", name: "Science & Engineering Library", quietZones: ["2nd floor", "3rd floor"], offers: [], location: [34.01958, -118.28876],
       keywords: "science engineering library sel seaver usc trojans",
       hours: [null, [h(9), h(20)], [h(9), h(20)], [h(9), h(20)], [h(9), h(20)], [h(9), h(17)], null],
       specialHours: { ...during("2026-11-25", "2026-11-25", [h(9), h(17)]), ...during("2026-11-26", "2026-11-27", null),
@@ -1814,7 +1819,7 @@
   // From winter quarter on, the Engineering Library closes at 5pm every weekday.
   const engineeringLaterWeek = [null, [h(9), h(17)], [h(9), h(17)], [h(9), h(17)], [h(9), h(17)], [h(9), h(17)], null];
   const uwSpots = [
-    { id: "uw-suzzallo", campus: "uw", type: "library", name: "Suzzallo and Allen Libraries", offers: [], location: [47.65581, -122.30805],
+    { id: "uw-suzzallo", campus: "uw", type: "library", name: "Suzzallo and Allen Libraries", quietZones: ["the silent Suzzallo Reading Room", "Allen South floors 2 and 3", "the Allen North 1st floor balcony"], offers: [], location: [47.65581, -122.30805],
       keywords: "suzzallo allen library reading room harry potter uw washington huskies",
       hours: [[h(13), h(20)], [h(8), h(20)], [h(8), h(20)], [h(8), h(20)], [h(8), h(20)], [h(8), h(17)], null],
       specialHours: { ...during("2026-11-25", "2026-11-25", [h(8), h(17)]), ...during("2026-11-26", "2026-11-27", null),
@@ -1866,7 +1871,7 @@
   // MSU ID. Times are Michigan's own (Eastern), like Ohio State.
   const msuMainSummerWeek = [[h(12), h(20)], [h(8), h(20)], [h(8), h(20)], [h(8), h(20)], [h(8), h(20)], [h(8), h(17)], [h(12), h(17)]];
   const msuSpots = [
-    { id: "msu-main", campus: "msu", type: "library", name: "Main Library", offers: [], location: [42.73089, -84.48321],
+    { id: "msu-main", campus: "msu", type: "library", name: "Main Library", quietZones: ["the east wing"], offers: [], location: [42.73089, -84.48321],
       keywords: "main library 24 hour msu michigan state spartans",
       hours: [[h(10), h(24)], [h(0), h(24)], [h(0), h(24)], [h(0), h(24)], [h(0), h(24)], [h(0), h(22)], [h(10), h(18)]],
       specialHours: { ...during("2026-11-25", "2026-11-25", [h(0), h(17)]), ...during("2026-11-26", "2026-11-28", null),
@@ -4003,14 +4008,14 @@
 
   // "Quiet-only: 2nd floor and 3rd floor. ..." for a spot's panel, or "" when its library posts no quiet areas.
   function quietZoneText(spot) {
-    return spot.quietZones?.length ? `Quiet-only: ${namesListText(spot.quietZones, spot.quietZones.length)}. Talking is discouraged, and calls go outside.` : "";
+    return spot.quietZones?.length ? `Quiet-only: ${namesListText(spot.quietZones, spot.quietZones.length)}. Keep talk to a whisper, and take calls outside.` : "";
   }
 
   // Shown on the way to a spot with quiet areas, so the app sending people there doesn't make them loud.
   function quietReminderText(spot) {
     const zones = spot.quietZones ?? [];
     if (!zones.length) return "";
-    return `${spot.name}'s ${namesListText(zones, zones.length)} ${zones.length === 1 ? "is" : "are"} quiet-only. Please keep ${zones.length === 1 ? "it" : "them"} that way.`;
+    return `Quiet-only at ${spot.name}: ${namesListText(zones, zones.length)}. Please keep ${zones.length === 1 ? "it" : "them"} that way.`;
   }
 
   // Favorites come out separately, open or closed, so each spot appears once.
@@ -9758,6 +9763,8 @@
     expandedSpotId = null;
     showClosed = alwaysShowClosed;
     renderCategoryButtons();
+    // Filter counts are per school, so they'd show the last school's numbers otherwise.
+    renderOfferButtons();
     render();
     if (spotMap) {
       refreshPins();
@@ -10185,7 +10192,7 @@
   });
 
   // What's new shows once for people who have used the app before (they've seen How it works), until they dismiss it.
-  const WHATS_NEW_VERSION = "2026-12-07b";
+  const WHATS_NEW_VERSION = "2026-12-07c";
   try {
     document.getElementById("whats-new").hidden = !(localStorage.getItem("seenTips") === "yes" && localStorage.getItem("seenWhatsNew") !== WHATS_NEW_VERSION);
   } catch { /* storage unavailable: skip it */ }
