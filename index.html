@@ -2135,7 +2135,7 @@
   // Where each campus's food hours come from, shown under the food list.
   const osmFoodNote = "Restaurant and cafe hours come from OpenStreetMap volunteers, checked in 2026. They can be out of date and don't include holidays, so call ahead if it matters.";
   const foodSourceNotes = {
-    ucla: "Hours are from UCLA Dining and ASUCLA, which post one week at a time. They cover finals week and Sunday Dec 13, so from Dec 14 every place says \"Hours TBD\" until UCLA posts the next week.",
+    ucla: "Hours are from UCLA Dining and ASUCLA, which post one week at a time. They run through Monday Dec 14, so from Dec 15 every place says \"Hours TBD\" until UCLA posts more.",
     msu: "Hours are from Eat at State (MSU Culinary Services), including Thanksgiving break and the 3pm closing on Dec 18. Winter break hours aren't posted yet, so from Dec 19 on every place says \"Hours TBD\".",
     uw: "Hours are from UW Housing & Food Services, which posts autumn quarter hours only. Thanksgiving week and everything from Dec 19 on say \"Hours TBD\", except days a building is posted closed.",
     usc: "Hours are from USC Hospitality, including Thanksgiving week. Regular hours are posted through Dec 4; finals, winter break, and spring aren't posted yet, so from Dec 5 on days say \"Hours TBD\".",
@@ -3263,9 +3263,8 @@
   const northCampusCenter = [34.07447, -118.44202];
   const anderson = [34.07399, -118.44356];
   const yrl = [34.075, -118.4415];
-  // Finals week (Sun Dec 6 to Sat Dec 12), from the same two pages, checked 2026-12-06, Sunday first. ASUCLA lists the
-  // Ackerman and Kerckhoff buildings closed on Wednesday Dec 9 but their restaurants open, so that day is unconfirmed for
-  // the places inside them. Epicuria at Ackerman's Friday differs between the two pages, so it is unconfirmed too.
+  // Finals week as first posted, from the same two pages, checked 2026-12-06, Sunday first. Only Sunday Dec 6 and Monday
+  // Dec 7 still use it; the week from Tuesday on is below.
   const uclaFinalsWeek = {
     "De Neve Dining": [[[540, 600], [660, 900], [1020, 1260], [1320, 1440]], [[420, 600], [660, 840], [1020, 1260], [1320, 1440]], [[420, 600], [660, 840], [1020, 1260], [1320, 1440]], [[420, 600], [660, 840], [1020, 1260], [1320, 1440]], [[420, 600], [660, 840], [1020, 1260], [1320, 1440]], [[420, 600], [660, 840], [1020, 1260], [1320, 1440]], [[540, 600], [660, 900], [1020, 1260], [1320, 1440]]],
     "Bruin Plate": [[[420, 600], [660, 840], [1020, 1260]], [[420, 540], [660, 840], [1020, 1260]], [[420, 540], [660, 840], [1020, 1260]], [[420, 540], [660, 840], [1020, 1260]], [[420, 540], [660, 840], [1020, 1260]], [[420, 540], [660, 840], [1020, 1260]], [[420, 600], [660, 840], [1020, 1260]]],
@@ -3301,19 +3300,46 @@
     "Greenhouse (Ackerman)": [[], [[660, 960]], [[660, 960]], [[660, 960]], [[660, 960]], [[660, 960]], []],
     "Hilltop Shop (Covel Commons)": [[[720, 1440]], [[540, 1440]], [[540, 1440]], [], [[540, 1440]], [[540, 960]], []],
   };
-  const uclaFinalsWeekUnconfirmed = { "Epicuria at Ackerman": [["2026-12-11", "2026-12-11"]] };
-  // Sunday Dec 13, the last day either page had posted on 2026-12-07 (UCLA posts a week at a time). Places not listed are closed.
-  const uclaDec13Open = {
-    "De Neve Dining": [[540, 600], [660, 900], [1020, 1260], [1320, 1440]],
-    "Bruin Plate": [[420, 600], [660, 840], [1020, 1260]],
-    "Bruin Café (Sproul Hall)": [[660, 900], [960, 1260]],
-    "Epicuria at Covel": [[1020, 1260]],
-    "Rendezvous (Rieber Terrace)": [[660, 900], [1020, 1260]],
-    "The Study at Hedrick": [[660, 900], [1020, 1440]],
-    "Panda Express (Ackerman)": [[600, 960]],
-    "Veggie Grill (Ackerman)": [[600, 960]],
-    "Carl's Jr (Ackerman)": [[540, 960]],
-    "Sambazon (Ackerman)": [[600, 900]],
+  // Tuesday Dec 8 to Monday Dec 14, as both pages re-posted them on 2026-12-08, replacing the finals hours above from Tuesday on:
+  // lunch Friday is the last meal of the quarter at most halls, and over the weekend only Café 1919 and a few Ackerman places
+  // open. ASUCLA still lists the Ackerman and Kerckhoff buildings closed Wednesday, so that day stays unconfirmed. Wednesday
+  // and Thursday repeat the day before unless given, and days left out are closed. Returns the week Sunday first.
+  const uclaWeek = ({ tue, wed = tue, thu = wed, fri = thu, sat = [], sun = [], mon = [] }) => [sun, mon, tue, wed, thu, fri, sat];
+  const uclaDec8To14 = {
+    "De Neve Dining": uclaWeek({ tue: [[420, 600], [660, 840], [1020, 1260], [1320, 1440]], fri: [[420, 600], [660, 840], [1020, 1140]] }),
+    "Bruin Plate": uclaWeek({ tue: [[420, 540], [660, 840], [1020, 1260]], fri: [[420, 540], [660, 840]], mon: [[420, 540], [660, 840], [1020, 1260]] }),
+    "Epicuria at Covel": uclaWeek({ tue: [[660, 900], [1020, 1260]], fri: [[660, 900]] }),
+    "Feast at Rieber": uclaWeek({ tue: [[660, 840], [1020, 1260]], fri: [[660, 840]] }),
+    "Bruin Café (Sproul Hall)": uclaWeek({ tue: [[420, 600], [660, 900], [960, 1260]], fri: [[420, 600], [660, 900]], mon: [[420, 600], [660, 900], [960, 1260]] }),
+    "Café 1919 (Delta Terrace)": uclaWeek({ tue: [[660, 900], [1020, 1260]], fri: [[660, 900]],
+      sat: [[660, 840], [1020, 1140]], sun: [[660, 840], [1020, 1140]], mon: [[660, 840], [1020, 1140]] }),
+    "Rendezvous (Rieber Terrace)": uclaWeek({ tue: [[660, 900], [1020, 1260]], fri: [[660, 900]] }),
+    "The Drey (Olympic Hall)": uclaWeek({ tue: [[420, 900]] }),
+    "The Study at Hedrick": uclaWeek({ tue: [[420, 600], [660, 900], [1020, 1440]], fri: [[420, 600], [660, 900]] }),
+    "Epicuria at Ackerman": uclaWeek({ tue: [[660, 960], [1020, 1260]], fri: [[660, 960]] }),
+    "Anderson Cafe": uclaWeek({ tue: [[480, 1080]], fri: [[480, 960]] }),
+    "Café 451 (Young Research Library)": uclaWeek({ tue: [[480, 1020]], fri: [[480, 960]] }),
+    "LuValle Commons": uclaWeek({ tue: [[420, 1020]], fri: [[420, 960]], mon: [[420, 840]] }),
+    "Jimmy's Coffeehouse (LuValle Commons)": uclaWeek({ tue: [[420, 1020]], fri: [[420, 960]] }),
+    "Northern Lights (North Campus Student Center)": uclaWeek({ tue: [[600, 960]] }),
+    "Blaze Pizza (Court of Sciences)": uclaWeek({ tue: [[630, 960]], mon: [[630, 960]] }),
+    "Southern Lights (Court of Sciences)": uclaWeek({ tue: [[450, 1020]], mon: [[450, 1020]] }),
+    "Subway (Court of Sciences)": uclaWeek({ tue: [[420, 1080]], fri: [[420, 1020]], mon: [[420, 1080]] }),
+    "Yoshinoya (Court of Sciences)": uclaWeek({ tue: [[540, 1080]], fri: [[540, 1020]], mon: [[540, 1080]] }),
+    "Bomb Shelter (Court of Sciences)": uclaWeek({ tue: [[660, 1020]] }),
+    "Bruin Buzz (Ackerman)": uclaWeek({ tue: [[480, 960]], mon: [[480, 840]] }),
+    "Kerckhoff Coffee House": uclaWeek({ tue: [[420, 1080]], fri: [[420, 1020]] }),
+    "Kikka Sushi (Ackerman)": uclaWeek({ tue: [[600, 1140]], mon: [[600, 960]] }),
+    "Lollicup Fresh (Ackerman)": uclaWeek({ tue: [[600, 1080]], thu: [[600, 960]] }),
+    "Panda Express (Ackerman)": uclaWeek({ tue: [[570, 1230]], fri: [[570, 1200]], sat: [[600, 1020]], sun: [[600, 960]], mon: [[570, 960]] }),
+    "Taco Bell (Ackerman)": uclaWeek({ tue: [[630, 960]] }),
+    "Veggie Grill (Ackerman)": uclaWeek({ tue: [[600, 1080]], wed: [[600, 1260]], sat: [[600, 1140]], sun: [[600, 960]], mon: [[600, 960]] }),
+    "Carl's Jr (Ackerman)": uclaWeek({ tue: [[420, 1200]], sat: [[540, 960]], sun: [[540, 960]], mon: [[480, 960]] }),
+    "Music Café (Ostin Music Center)": uclaWeek({ tue: [[480, 960]], fri: [[480, 900]] }),
+    "Wetzel's Pretzels (Ackerman)": uclaWeek({ tue: [[600, 1080]], thu: [[600, 960]] }),
+    "Sambazon (Ackerman)": uclaWeek({ tue: [[540, 1080]], thu: [[540, 960]], sun: [[600, 900]] }),
+    "Greenhouse (Ackerman)": uclaWeek({ tue: [[660, 960]] }),
+    "Hilltop Shop (Covel Commons)": uclaWeek({ tue: [[540, 1440]], wed: [], thu: [[540, 1440]], fri: [[540, 960]] }),
   };
   const uclaFoodPlaces = [
     { name: "De Neve Dining", kind: uclaHallKind, isHall: true, location: [34.07032, -118.45018],
@@ -3416,11 +3442,11 @@
       hours: Array(7).fill([[540, 1440]]),
       specialHours: { "2026-11-25": [[540, 1020]], "2026-11-26": [], "2026-11-27": [], "2026-11-28": [], "2026-11-29": [[720, 1440]] } },
   ].map((place) => ({ ...place, campus: "ucla", checked: "2026-12",
-    specialHours: { ...place.specialHours, ...weeklyDuring("2026-12-06", "2026-12-12", uclaFinalsWeek[place.name]),
-             "2026-12-13": uclaDec13Open[place.name] ?? [] },
-    unknownDates: [...(place.unknownDates ?? []), ...(uclaFinalsWeekUnconfirmed[place.name] ?? []),
+    specialHours: { ...place.specialHours, ...weeklyDuring("2026-12-06", "2026-12-07", uclaFinalsWeek[place.name]),
+             ...weeklyDuring("2026-12-08", "2026-12-14", uclaDec8To14[place.name]) },
+    unknownDates: [...(place.unknownDates ?? []),
       ...([ackerman, kerckhoff].includes(place.location) ? [["2026-12-09", "2026-12-09"]] : []),
-      ["2026-11-30", "2026-12-05"], ["2026-12-14", "2027-08-31"]] }));
+      ["2026-11-30", "2026-12-05"], ["2026-12-15", "2027-08-31"]] }));
   // Michigan State food, from Eat at State's dining hours (eatatstate.msu.edu/dining-hall-hours, regular in-semester hours plus
   // Thanksgiving break hours) and key dates (eatatstate.msu.edu/special-hours), checked 2026-11-23. Dining plans end and
   // locations close at 3pm on Dec 18; winter break hours aren't posted, so from Dec 19 on every place says "Hours TBD".
